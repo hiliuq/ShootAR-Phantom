@@ -642,3 +642,19 @@ ASALocalRun/
 !/*.meta
 
 apk/
+# ---- ShootAR Phantom Edition additions ----
+Library/
+Temp/
+Obj/
+Logs/
+UserSettings/
+Builds/
+.ci-secrets/
+release.keystore
+*.jks
+*.keystore
+*.apk
+*.aab
+build/
+*.log
+Tools/__pycache__/

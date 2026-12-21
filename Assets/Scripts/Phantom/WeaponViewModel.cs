@@ -1,0 +1,261 @@
+using System.Collections.Generic;
+using ShootAR.Net;
+using UnityEngine;
+
+namespace ShootAR.Phantom
+{
+	/// <summary>Creates unlit materials at runtime using whichever built-in shader is guaranteed to ship.</summary>
+	public static class PhantomMaterials
+	{
+		private static Shader shader;
+		private static readonly Dictionary<string, Material> cache = new Dictionary<string, Material>();
+
+		public static Shader Unlit {
+			get {
+				if (shader == null) {
+					shader = Shader.Find("Unlit/Color");
+					if (shader == null) shader = Shader.Find("Sprites/Default");
+					if (shader == null) shader = Shader.Find("Standard");
+				}
+				return shader;
+			}
+		}
+
+		public static Material Get(Color c) {
+			string key = ColorUtility.ToHtmlStringRGBA(c);
+			Material m;
+			if (cache.TryGetValue(key, out m) && m != null) return m;
+			m = new Material(Unlit);
+			if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+			m.color = c;
+			cache[key] = m;
+			return m;
+		}
+
+		public static Material Get(string hex) { return Get(PhantomTheme.Hex(hex)); }
+
+		private static Material lineMat;
+		/// <summary>Vertex-coloured material for tracers (Sprites/Default reads LineRenderer colours).</summary>
+		public static Material Line {
+			get {
+				if (lineMat == null) {
+					Shader sh = Shader.Find("Sprites/Default");
+					if (sh == null) sh = Unlit;
+					lineMat = new Material(sh);
+					if (lineMat.HasProperty("_Color")) lineMat.SetColor("_Color", Color.white);
+				}
+				return lineMat;
+			}
+		}
+
+		public static Color MuzzleColorFor(string style) {
+			switch (style) {
+				case "energy": return PhantomTheme.Cyan;
+				case "heavy": return PhantomTheme.Yellow;
+				case "burst": return PhantomTheme.Hex("FFA63B");
+				case "rapid": return PhantomTheme.Hex("FFD27A");
+				case "suppressed": return PhantomTheme.Hex("A8C4FF");
+				default: return PhantomTheme.Hex("FFE0A0");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Procedural first-person weapon model assembled from primitives according to the
+	/// weapon's ViewModel archetype. No imported art required and low-end friendly.
+	/// </summary>
+	public class WeaponViewModel : MonoBehaviour
+	{
+		public Transform MuzzlePoint { get; private set; }
+		public string Archetype { get; private set; }
+		private Renderer muzzleRenderer;
+		private Transform pivot;
+		private Vector3 basePos;
+		private Vector3 baseEuler;
+		private float kick;          // 0..1
+		private float kickVel;
+		private float flashTime;
+		private float reload01;
+		private float swayT;
+		private float lowEndSway = 1f;
+		private Transform[] parts;
+
+		public static WeaponViewModel Attach(Transform cameraTransform, string weaponId, float scale = 1f) {
+			WeaponSpec spec = WeaponCatalog.Get(weaponId) ?? WeaponCatalog.Get(WeaponCatalog.DefaultId);
+			var root = new GameObject("PhantomViewModel");
+			root.transform.SetParent(cameraTransform, false);
+			root.transform.localPosition = new Vector3(0.26f, -0.25f, 0.52f) * scale;
+			root.transform.localRotation = Quaternion.Euler(0f, -3f, 0f);
+			root.transform.localScale = Vector3.one * scale;
+			var vm = root.AddComponent<WeaponViewModel>();
+			vm.Build(spec);
+			return vm;
+		}
+
+		public void SetLowEnd(bool low) {
+			lowEndSway = low ? 0.35f : 1f;
+			if (muzzleRenderer != null) muzzleRenderer.enabled = !low;
+		}
+
+		private static GameObject Part(Transform parent, PrimitiveType type, string name, Vector3 pos, Vector3 euler, Vector3 scale, Color color) {
+			var go = GameObject.CreatePrimitive(type);
+			go.name = name;
+			Collider col = go.GetComponent<Collider>();
+			if (col != null) Destroy(col);
+			go.transform.SetParent(parent, false);
+			go.transform.localPosition = pos;
+			go.transform.localEulerAngles = euler;
+			go.transform.localScale = scale;
+			var r = go.GetComponent<Renderer>();
+			r.material = PhantomMaterials.Get(color);
+			r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			r.receiveShadows = false;
+			return go;
+		}
+
+		private void Build(WeaponSpec spec) {
+			Archetype = spec.ViewModel ?? "pistol";
+			pivot = new GameObject("Pivot").transform;
+			pivot.SetParent(transform, false);
+			basePos = Vector3.zero; baseEuler = Vector3.zero;
+			pivot.localPosition = basePos; pivot.localEulerAngles = baseEuler;
+
+			Color body = PhantomTheme.Hex("23252B");
+			Color bodyDark = PhantomTheme.Hex("14151A");
+			Color metal = PhantomTheme.Hex("4A4E5A");
+			Color grip = PhantomTheme.Hex("1A1B20");
+			Color accent = spec != null && spec.ViewModel != null && spec.ViewModel.StartsWith("energy") ? PhantomTheme.Cyan : PhantomTheme.Accent;
+			if (spec != null && spec.MuzzleStyle == "heavy") accent = PhantomTheme.Yellow;
+
+			string a = Archetype;
+			float barLen = 0.34f, barR = 0.028f, bodyLen = 0.30f, bodyH = 0.085f, bodyW = 0.062f;
+			bool scope = false, suppressor = false, stock = true, mag = true, drum = false, pump = false, revolver = false, shotgun = false;
+			if (a == "pistol" || a == "pistol_heavy" || a == "pistol_suppressed") { barLen = 0.14f; bodyLen = 0.24f; stock = false; }
+			if (a == "pistol_suppressed") { suppressor = true; barLen = 0.24f; }
+			if (a == "pistol_heavy") { bodyW = 0.074f; bodyH = 0.10f; metal = PhantomTheme.Hex("6A6E7A"); }
+			if (a == "revolver") { barLen = 0.24f; stock = false; mag = false; revolver = true; metal = PhantomTheme.Hex("8A8E9A"); }
+			if (a.StartsWith("smg")) { barLen = 0.22f; bodyLen = 0.34f; if (a == "smg_compact") { barLen = 0.16f; bodyLen = 0.28f; } }
+			if (a == "rifle" || a == "carbine" || a == "battle" || a == "dmr") { barLen = 0.42f; bodyLen = 0.42f; if (a == "carbine") { barLen = 0.32f; bodyLen = 0.36f; } }
+			if (a == "bullpup") { barLen = 0.34f; bodyLen = 0.46f; }
+			if (a == "sniper_bolt" || a == "sniper_semi") { barLen = 0.62f; bodyLen = 0.44f; scope = true; }
+			if (a.StartsWith("shotgun")) { barLen = 0.56f; bodyLen = 0.30f; shotgun = true; pump = a == "shotgun_pump"; scope = false; }
+			if (a == "shotgun_double") { barLen = 0.54f; stock = true; }
+			if (a == "lmg") { barLen = 0.50f; bodyLen = 0.48f; drum = true; bodyW = 0.085f; bodyH = 0.11f; }
+			if (a == "energy") { barLen = 0.32f; bodyLen = 0.36f; bodyW = 0.078f; bodyH = 0.10f; suppressor = false; }
+
+			// Receiver
+			Part(pivot, PrimitiveType.Cube, "Receiver", new Vector3(0, 0, 0), Vector3.zero, new Vector3(bodyW, bodyH, bodyLen), body);
+			// Top rail accent
+			Part(pivot, PrimitiveType.Cube, "Rail", new Vector3(0, bodyH * 0.5f + 0.008f, 0.02f), Vector3.zero, new Vector3(bodyW * 0.55f, 0.014f, bodyLen * 0.8f), metal);
+			// Accent stripe
+			Part(pivot, PrimitiveType.Cube, "Stripe", new Vector3(bodyW * 0.5f + 0.002f, 0.008f, -0.02f), Vector3.zero, new Vector3(0.008f, bodyH * 0.32f, bodyLen * 0.42f), accent);
+			// Barrel(s)
+			float barrelZ = bodyLen * 0.5f + barLen * 0.5f;
+			if (shotgun && a == "shotgun_double") {
+				Part(pivot, PrimitiveType.Cylinder, "BarrelL", new Vector3(-0.026f, 0.018f, barrelZ), new Vector3(90, 0, 0), new Vector3(0.042f, barLen * 0.5f, 0.042f), metal);
+				Part(pivot, PrimitiveType.Cylinder, "BarrelR", new Vector3(0.026f, 0.018f, barrelZ), new Vector3(90, 0, 0), new Vector3(0.042f, barLen * 0.5f, 0.042f), metal);
+			}
+			else {
+				float br = barR * (shotgun || a == "lmg" ? 1.5f : 1f);
+				Part(pivot, PrimitiveType.Cylinder, "Barrel", new Vector3(0, 0.012f, barrelZ), new Vector3(90, 0, 0), new Vector3(br * 2f, barLen * 0.5f, br * 2f), metal);
+				if (suppressor) {
+					Part(pivot, PrimitiveType.Cylinder, "Suppressor", new Vector3(0, 0.012f, bodyLen * 0.5f + barLen * 0.72f), new Vector3(90, 0, 0), new Vector3(0.095f, barLen * 0.38f, 0.095f), bodyDark);
+				}
+				if (shotgun) {
+					Part(pivot, PrimitiveType.Cylinder, "Tube", new Vector3(0, -0.032f, barrelZ - 0.03f), new Vector3(90, 0, 0), new Vector3(0.05f, barLen * 0.42f, 0.05f), bodyDark);
+					if (pump) Part(pivot, PrimitiveType.Cube, "Pump", new Vector3(0, -0.035f, barrelZ - 0.08f), Vector3.zero, new Vector3(0.08f, 0.065f, 0.16f), grip);
+				}
+			}
+			// Muzzle point & flash
+			var muzzle = new GameObject("MuzzlePoint").transform;
+			muzzle.SetParent(pivot, false);
+			muzzle.localPosition = new Vector3(0, 0.012f, bodyLen * 0.5f + barLen + (suppressor ? 0.06f : 0.02f));
+			muzzle.localRotation = Quaternion.identity;
+			MuzzlePoint = muzzle;
+			var flash = Part(muzzle, PrimitiveType.Sphere, "MuzzleFlash", Vector3.zero, Vector3.zero, Vector3.zero, PhantomMaterials.MuzzleColorFor(spec != null ? spec.MuzzleStyle : ""));
+			muzzleRenderer = flash.GetComponent<Renderer>();
+			muzzleRenderer.enabled = false;
+
+			// Grip
+			Part(pivot, PrimitiveType.Cube, "Grip", new Vector3(0, -bodyH * 0.5f - 0.075f, -bodyLen * 0.26f), new Vector3(-16, 0, 0), new Vector3(bodyW * 0.9f, 0.17f, 0.06f), grip);
+			// Trigger guard
+			Part(pivot, PrimitiveType.Cube, "TriggerGuard", new Vector3(0, -bodyH * 0.5f - 0.035f, -bodyLen * 0.08f), Vector3.zero, new Vector3(bodyW * 0.5f, 0.018f, 0.09f), metal);
+			if (stock) {
+				Part(pivot, PrimitiveType.Cube, "Stock", new Vector3(0, -0.012f, -bodyLen * 0.5f - 0.11f), new Vector3(4, 0, 0), new Vector3(bodyW * 0.85f, bodyH * 0.95f, 0.22f), grip);
+				Part(pivot, PrimitiveType.Cube, "ButtPad", new Vector3(0, -0.024f, -bodyLen * 0.5f - 0.225f), Vector3.zero, new Vector3(bodyW * 0.95f, bodyH * 1.25f, 0.03f), metal);
+			}
+			if (mag) {
+				if (drum) {
+					Part(pivot, PrimitiveType.Cylinder, "Drum", new Vector3(0, -bodyH * 0.5f - 0.06f, -0.02f), new Vector3(0, 0, 90), new Vector3(0.21f, 0.07f, 0.21f), bodyDark);
+				} else {
+					Part(pivot, PrimitiveType.Cube, "Magazine", new Vector3(0, -bodyH * 0.5f - 0.085f, bodyLen * 0.08f), new Vector3(10, 0, 0), new Vector3(bodyW * 0.72f, 0.19f, 0.075f), bodyDark);
+				}
+			}
+			if (revolver) {
+				Part(pivot, PrimitiveType.Cylinder, "Cylinder", new Vector3(0, 0.01f, 0.02f), new Vector3(90, 0, 0), new Vector3(0.10f, 0.055f, 0.10f), metal);
+				Part(pivot, PrimitiveType.Cube, "Hammer", new Vector3(0, 0.06f, -0.09f), new Vector3(-25, 0, 0), new Vector3(0.018f, 0.05f, 0.03f), metal);
+			}
+			if (scope) {
+				Part(pivot, PrimitiveType.Cylinder, "Scope", new Vector3(0, bodyH * 0.5f + 0.055f, 0.02f), new Vector3(90, 0, 0), new Vector3(0.068f, bodyLen * 0.30f, 0.068f), bodyDark);
+				Part(pivot, PrimitiveType.Cylinder, "ScopeLens", new Vector3(0, bodyH * 0.5f + 0.055f, 0.02f - bodyLen * 0.30f - 0.002f), new Vector3(90, 0, 0), new Vector3(0.058f, 0.004f, 0.058f), PhantomTheme.Cyan);
+			}
+			else if (!revolver && bodyLen > 0.2f) {
+				// Iron sight posts
+				Part(pivot, PrimitiveType.Cube, "SightRear", new Vector3(0, bodyH * 0.5f + 0.028f, -bodyLen * 0.32f), Vector3.zero, new Vector3(0.01f, 0.028f, 0.02f), metal);
+				Part(pivot, PrimitiveType.Cube, "SightFront", new Vector3(0, bodyH * 0.5f + 0.034f, bodyLen * 0.36f), Vector3.zero, new Vector3(0.01f, 0.03f, 0.02f), metal);
+			}
+			if (a == "energy") {
+				Part(pivot, PrimitiveType.Cylinder, "Cell", new Vector3(0, bodyH * 0.5f + 0.03f, 0.02f), new Vector3(90, 0, 0), new Vector3(0.05f, bodyLen * 0.24f, 0.05f), PhantomTheme.Cyan);
+				Part(pivot, PrimitiveType.Cube, "Emitter", new Vector3(0, 0.012f, bodyLen * 0.5f + barLen * 0.55f), Vector3.zero, new Vector3(0.085f, 0.085f, 0.07f), accent);
+			}
+			if (a.StartsWith("smg") || a == "carbine" || a == "battle") {
+				Part(pivot, PrimitiveType.Cube, "ForeGrip", new Vector3(0, -bodyH * 0.5f - 0.04f, bodyLen * 0.16f), new Vector3(8, 0, 0), new Vector3(bodyW * 0.7f, 0.10f, 0.05f), grip);
+			}
+
+			for (int i = 0; i < pivot.childCount; i++) { /* parts already parented */ }
+		}
+
+		/// <summary>Trigger a visual shot: recoil kick + muzzle flash.</summary>
+		public void Fire(float strength = 1f) {
+			kick = Mathf.Clamp01(kick + 0.55f * strength + 0.25f);
+			kickVel += 5.5f * strength;
+			flashTime = 0.055f;
+			if (muzzleRenderer != null) {
+				muzzleRenderer.enabled = !PhantomSettings.LowEnd;
+				muzzleRenderer.transform.localScale = Vector3.one * (0.10f + 0.10f * strength);
+				muzzleRenderer.transform.localRotation = Quaternion.Euler(0, 0, Random.Range(0f, 360f));
+			}
+		}
+
+		public void SetReloading(float progress01) {
+			progress01 = Mathf.Clamp01(progress01);
+			reload01 = (progress01 <= 0f || progress01 >= 1f) ? 0f : Mathf.Sin(progress01 * Mathf.PI);
+		}
+
+		public void SetSway(float t) { swayT = t; }
+
+		private void Update() {
+			if (pivot == null) return;
+			// Critically damped-ish recovery toward rest.
+			kick = Mathf.MoveTowards(kick, 0f, Time.deltaTime * 7.5f);
+			float swayScale = PhantomSettings.LowEnd ? 0.25f * lowEndSway : 1f * lowEndSway;
+			float bobX = Mathf.Sin(swayT * 1.8f) * 0.006f * swayScale;
+			float bobY = Mathf.Abs(Mathf.Cos(swayT * 1.8f)) * 0.007f * swayScale;
+			// Reload dips the weapon down and rolls it.
+			float dip = reload01 * 0.22f;
+			float roll = reload01 * 28f;
+			pivot.localPosition = basePos + new Vector3(bobX, bobY, -kick * 0.085f) + new Vector3(0.02f, -dip, -dip * 0.25f);
+			pivot.localEulerAngles = baseEuler + new Vector3(-kick * 9f, roll * 0.5f, roll);
+			if (flashTime > 0f) {
+				flashTime -= Time.deltaTime;
+				if (flashTime <= 0f && muzzleRenderer != null) muzzleRenderer.enabled = false;
+			}
+		}
+
+		/// <summary>Reload animation duration aware countdown helper used by owners.</summary>
+		public static float EaseReload(float remaining, float total) {
+			if (total <= 0f) return 0f;
+			return Mathf.Clamp01(remaining / total);
+		}
+	}
+}

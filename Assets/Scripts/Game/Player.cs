@@ -112,6 +112,20 @@ namespace ShootAR
 			return null;
 		}
 
+		/// <summary>
+		/// Phantom Edition hook used by <see cref="Phantom.WeaponController"/>: spawns the
+		/// original Bullet prefab with an explicit aim rotation (supports spread pellets).
+		/// </summary>
+		public Bullet SpawnBullet(Quaternion rotation) {
+			if (bullet == null) return null;
+			if (shotSfx != null && audioSource != null) audioSource.PlayOneShot(shotSfx);
+			Bullet b = Instantiate(bullet, Vector3.zero, rotation);
+			b.KeepRotation = true;
+			// Start() runs on the next frame for an instantiated active object; it reads transform.rotation.
+			b.transform.rotation = rotation;
+			return b;
+		}
+
 		private void Start() {
 			audioSource = GetComponent<AudioSource>();
 			if (bulletCount != null)

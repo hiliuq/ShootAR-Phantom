@@ -14,6 +14,9 @@ namespace ShootAR
 		/// </summary>
 		public static int ActiveCount { get; private set; }
 
+		/// <summary>Phantom Edition: when true, Start() keeps the rotation given by the spawner instead of the camera's.</summary>
+		public bool KeepRotation { get; set; }
+
 		public static Bullet Create(float speed) {
 			var o = new GameObject(nameof(Bullet)).AddComponent<Bullet>();
 
@@ -30,7 +33,8 @@ namespace ShootAR
 		}
 
 		protected void Start() {
-			transform.rotation = Camera.main.transform.rotation;
+			if (!KeepRotation && Camera.main != null)
+				transform.rotation = Camera.main.transform.rotation;
 			transform.position = Vector3.zero;
 			GetComponent<Rigidbody>().velocity = transform.forward * Speed;
 

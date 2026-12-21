@@ -11,4 +11,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Game.unity
     guid: 6c2cabc13831c07459a9b6839d939595
+  - enabled: 1
+    path: Assets/Scenes/Multiplayer.unity
+    guid: abf81c1f2d54fde28800dc36e27df908
   m_configObjects: {}

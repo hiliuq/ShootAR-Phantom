@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+
+namespace ShootAR.Net
+{
+	public enum HitboxKind { None = 0, Head = 1, Torso = 2, ArmLeft = 3, ArmRight = 4, Legs = 5 }
+
+	/// <summary>Shape of one server-authoritative hitbox in player-local space (feet = origin, +Z forward).</summary>
+	public struct HitboxDef
+	{
+		public HitboxKind Kind;
+		public float Multiplier;
+		public bool IsSphere;
+		public Vec3 Center;
+		public Vec3 HalfExtents; // box half extents, or (radius, radius, radius) for sphere
+	}
+
+	public struct PlayerHit
+	{
+		public HitboxKind Kind;
+		public float Distance;
+		public float Multiplier;
+		public Vec3 Point;
+	}
+
+	public struct PlayerTarget
+	{
+		public string PlayerId;
+		public Vec3 Pos;      // feet position
+		public float YawDeg;
+	}
+
+	public struct TargetHit
+	{
+		public string PlayerId;
+		public HitboxKind Kind;
+		public float Distance;
+		public float Multiplier;
+		public Vec3 Point;
+	}
+
+	/// <summary>
+	/// Pure hitbox math shared by the LAN server (damage validation) and tests.
+	/// Player-local space: origin at the feet, +Y up, +Z forward, +X right.
+	/// </summary>
+	public static class Hitboxes
+	{
+		public const float EyeHeight = 1.62f;
+		public const float ArenaRadius = 14.5f;
+		public const float BoundsRadius = 13.0f;
+		public const float MaxPitch = 85f;
+
+		public static readonly HitboxDef[] Defs = new HitboxDef[] {
+			new HitboxDef { Kind = HitboxKind.Head,     Multiplier = 2.00f, IsSphere = true,  Center = new Vec3(0f, 1.62f, 0f),  HalfExtents = new Vec3(0.17f, 0.17f, 0.17f) },
+			new HitboxDef { Kind = HitboxKind.Torso,    Multiplier = 1.00f, IsSphere = false, Center = new Vec3(0f, 1.19f, 0f),  HalfExtents = new Vec3(0.23f, 0.29f, 0.13f) },
+			new HitboxDef { Kind = HitboxKind.ArmLeft,  Multiplier = 0.75f, IsSphere = false, Center = new Vec3(-0.34f, 1.20f, 0f), HalfExtents = new Vec3(0.095f, 0.25f, 0.10f) },
+			new HitboxDef { Kind = HitboxKind.ArmRight, Multiplier = 0.75f, IsSphere = false, Center = new Vec3(0.34f, 1.20f, 0f),  HalfExtents = new Vec3(0.095f, 0.25f, 0.10f) },
+			new HitboxDef { Kind = HitboxKind.Legs,     Multiplier = 0.70f, IsSphere = false, Center = new Vec3(0f, 0.46f, 0f),   HalfExtents = new Vec3(0.20f, 0.44f, 0.13f) }
+		};
+
+		public static HitboxDef Def(HitboxKind kind) {
+			for (int i = 0; i < Defs.Length; i++) if (Defs[i].Kind == kind) return Defs[i];
+			return Defs[0];
+		}
+
+		public static Vec3 Eye(Vec3 feet) { return new Vec3(feet.X, feet.Y + EyeHeight, feet.Z); }
+
+		/// <summary>World delta -> player-local delta (inverse of yaw rotation around +Y).</summary>
+		public static Vec3 ToLocal(Vec3 worldDelta, float yawDeg) {
+			float yaw = yawDeg * (float)(Math.PI / 180.0);
+			float c = (float)Math.Cos(yaw), s = (float)Math.Sin(yaw);
+			return new Vec3(worldDelta.X * c - worldDelta.Z * s, worldDelta.Y, worldDelta.X * s + worldDelta.Z * c);
+		}
+
+		public static Vec3 ToWorld(Vec3 localDelta, float yawDeg) {
+			float yaw = yawDeg * (float)(Math.PI / 180.0);
+			float c = (float)Math.Cos(yaw), s = (float)Math.Sin(yaw);
+			return new Vec3(localDelta.X * c + localDelta.Z * s, localDelta.Y, -localDelta.X * s + localDelta.Z * c);
+		}
+
+		/// <summary>Ray (world space) against one player's hitboxes. Returns nearest hit.</summary>
+		public static bool RaycastPlayer(Vec3 origin, Vec3 dir, Vec3 feetPos, float yawDeg, float maxDist, out PlayerHit best) {
+			best = default(PlayerHit);
+			float bestT = maxDist;
+			bool any = false;
+
+			// Work in player-local space (ray origin/direction rotated by -yaw).
+			Vec3 lo = ToLocal(origin - feetPos, yawDeg);
+			Vec3 ld = ToLocal(dir, yawDeg);
+			float ldLen = ld.Length();
+			if (ldLen < 1e-6f) return false;
+			ld = ld / ldLen;
+			// Parameter t stays identical because rotation preserves length.
+
+			for (int i = 0; i < Defs.Length; i++) {
+				HitboxDef h = Defs[i];
+				float t;
+				if (h.IsSphere) {
+					if (!RaySphere(lo, ld, h.Center, h.HalfExtents.X, out t)) continue;
+				}
+				else {
+					if (!RayBox(lo, ld, h.Center, h.HalfExtents, out t)) continue;
+				}
+				if (t >= 0f && t <= bestT) {
+					bestT = t;
+					best.Kind = h.Kind;
+					best.Distance = t;
+					best.Multiplier = h.Multiplier;
+					any = true;
+				}
+			}
+
+			if (any) best.Point = origin + dir * bestT;
+			return any;
+		}
+
+		/// <summary>Nearest hit across several players.</summary>
+		public static bool RaycastTargets(Vec3 origin, Vec3 dir, IList<PlayerTarget> targets, float maxDist,
+			string ignorePlayerId, out TargetHit hit) {
+			hit = default(TargetHit);
+			bool found = false;
+			float bestT = maxDist;
+			for (int i = 0; i < targets.Count; i++) {
+				PlayerTarget tgt = targets[i];
+				if (tgt.PlayerId == null || tgt.PlayerId == ignorePlayerId) continue;
+				PlayerHit ph;
+				if (!RaycastPlayer(origin, dir, tgt.Pos, tgt.YawDeg, bestT, out ph)) continue;
+				if (ph.Distance <= bestT) {
+					bestT = ph.Distance;
+					hit.PlayerId = tgt.PlayerId;
+					hit.Kind = ph.Kind;
+					hit.Distance = ph.Distance;
+					hit.Multiplier = ph.Multiplier;
+					hit.Point = ph.Point;
+					found = true;
+				}
+			}
+			return found;
+		}
+
+		public static bool RaySphere(Vec3 o, Vec3 d, Vec3 center, float radius, out float t) {
+			t = 0f;
+			Vec3 oc = o - center;
+			float b = Vec3.Dot(oc, d);
+			float c = Vec3.Dot(oc, oc) - radius * radius;
+			float disc = b * b - c;
+			if (disc < 0f) return false;
+			float sq = (float)Math.Sqrt(disc);
+			float t0 = -b - sq;
+			float t1 = -b + sq;
+			if (t0 > 0f) { t = t0; return true; }
+			if (t1 > 0f) { t = t1; return true; }
+			return false;
+		}
+
+		public static bool RayBox(Vec3 o, Vec3 d, Vec3 center, Vec3 half, out float t) {
+			t = 0f;
+			Vec3 rel = o - center;
+			float tmin = float.NegativeInfinity;
+			float tmax = float.PositiveInfinity;
+			float[] oo = { rel.X, rel.Y, rel.Z };
+			float[] dd = { d.X, d.Y, d.Z };
+			float[] hh = { half.X, half.Y, half.Z };
+			for (int a = 0; a < 3; a++) {
+				if (Math.Abs(dd[a]) < 1e-8f) {
+					if (oo[a] < -hh[a] || oo[a] > hh[a]) return false;
+				}
+				else {
+					float inv = 1f / dd[a];
+					float t1 = (-hh[a] - oo[a]) * inv;
+					float t2 = (hh[a] - oo[a]) * inv;
+					if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+					if (t1 > tmin) tmin = t1;
+					if (t2 < tmax) tmax = t2;
+					if (tmin > tmax) return false;
+				}
+			}
+			if (tmax < 0f) return false;
+			t = tmin > 0f ? tmin : tmax;
+			return t > 0f;
+		}
+
+		/// <summary>Random direction inside the weapon's spread cone (half-angle in degrees).</summary>
+		public static Vec3 ApplySpread(Vec3 dir, float spreadDeg, NetRng rng) {
+			Vec3 d = dir.Normalized();
+			if (spreadDeg <= 0.0001f || d.LengthSquared() < 0.5f) return d;
+			float u1 = rng.NextFloat();
+			float u2 = rng.NextFloat();
+			float radius = (float)Math.Tan(spreadDeg * Math.PI / 180.0) * (float)Math.Sqrt(u1);
+			float ang = u2 * 2f * (float)Math.PI;
+			Vec3 up = Math.Abs(d.Y) > 0.98f ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+			Vec3 right = Vec3.Cross(up, d).Normalized();
+			Vec3 localUp = Vec3.Cross(d, right).Normalized();
+			Vec3 outDir = d + right * ((float)Math.Cos(ang) * radius) + localUp * ((float)Math.Sin(ang) * radius);
+			return outDir.Normalized();
+		}
+
+		/// <summary>Where a missed ray visually lands: arena floor/wall or max range.</summary>
+		public static Vec3 ArenaHitPoint(Vec3 origin, Vec3 dir, float maxDist) {
+			float bestT = maxDist;
+			// Floor (y = 0)
+			if (dir.Y < -1e-5f) {
+				float tf = -origin.Y / dir.Y;
+				if (tf > 0f && tf < bestT) bestT = tf;
+			}
+			// Cylinder wall |xz| = ArenaRadius
+			float a = dir.X * dir.X + dir.Z * dir.Z;
+			float b = 2f * (origin.X * dir.X + origin.Z * dir.Z);
+			float c = origin.X * origin.X + origin.Z * origin.Z - ArenaRadius * ArenaRadius;
+			if (a > 1e-6f && c > 0f) {
+				float disc = b * b - 4f * a * c;
+				if (disc >= 0f) {
+					float tw = (-b + (float)Math.Sqrt(disc)) / (2f * a);
+					if (tw > 0f && tw < bestT) bestT = tw;
+				}
+			}
+			else if (a > 1e-6f) {
+				float disc = b * b - 4f * a * c;
+				if (disc >= 0f) {
+					float tw = (-b + (float)Math.Sqrt(disc)) / (2f * a);
+					if (tw > 0f && tw < bestT) bestT = tw;
+				}
+			}
+			return origin + dir * bestT;
+		}
+
+		public static int SlotCount { get { return 8; } }
+
+		/// <summary>Fixed virtual-arena spawn point for a slot (ring facing the centre).</summary>
+		public static Vec3 SpawnPosition(int slot, out float yawDeg) {
+			double theta = (slot % SlotCount) * (Math.PI * 2.0 / SlotCount);
+			float x = (float)Math.Sin(theta) * 9.0f;
+			float z = (float)Math.Cos(theta) * 9.0f;
+			yawDeg = YawToward(new Vec3(x, 0f, z), Vec3.Zero);
+			return new Vec3(x, 0f, z);
+		}
+
+		public static float YawToward(Vec3 from, Vec3 to) {
+			Vec3 d = to - from;
+			return (float)(Math.Atan2(d.X, d.Z) * 180.0 / Math.PI);
+		}
+
+		/// <summary>Clamp a feet position into the arena and keep it on the floor.</summary>
+		public static Vec3 ClampToArena(Vec3 pos) {
+			float x = pos.X, z = pos.Z;
+			float r = (float)Math.Sqrt(x * x + z * z);
+			if (r > BoundsRadius) {
+				float k = BoundsRadius / r;
+				x *= k; z *= k;
+			}
+			return new Vec3(x, 0f, z);
+		}
+
+		public static float ClampPitch(float pitchDeg) {
+			if (pitchDeg < -MaxPitch) return -MaxPitch;
+			if (pitchDeg > MaxPitch) return MaxPitch;
+			return pitchDeg;
+		}
+
+		/// <summary>Normalize an angle to (-180, 180].</summary>
+		public static float NormalizeAngle(float deg) {
+			while (deg > 180f) deg -= 360f;
+			while (deg <= -180f) deg += 360f;
+			return deg;
+		}
+
+		/// <summary>Shortest signed difference target - current in degrees.</summary>
+		public static float AngleDelta(float current, float target) {
+			return NormalizeAngle(target - current);
+		}
+	}
+}
