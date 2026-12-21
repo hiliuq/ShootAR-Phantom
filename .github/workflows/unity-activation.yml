@@ -1,0 +1,28 @@
+name: Acquire Unity Activation File
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  request-activation:
+    name: Request Unity 2018.2.18f1 Activation File (.alf)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Request manual activation file
+        id: getManualLicenseFile
+        uses: game-ci/unity-request-activation-file@v2
+        with:
+          unityVersion: 2018.2.18f1
+          customImage: unityci/editor:ubuntu-2018.2.18f1-android-3.2.2
+
+      - name: Expose activation file as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-activation-file
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ steps.getManualLicenseFile.outputs.filePath }}
