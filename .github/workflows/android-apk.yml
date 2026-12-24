@@ -44,20 +44,20 @@ jobs:
       - name: Convert FSB5 audio to WAV
         run: |
           set -euo pipefail
+          VGMSTREAM_DIR="$RUNNER_TEMP/vgmstream-bin"
           if ! command -v vgmstream-cli >/dev/null 2>&1; then
-            echo "vgmstream-cli not found; trying apt then source build..."
-            sudo apt-get update
-            sudo apt-get install -y vgmstream-cli >/dev/null 2>&1 || {
-              sudo apt-get install -y build-essential autoconf automake libtool pkg-config \
-                libmpg123-dev libvorbis-dev libopus-dev libogg-dev libflac-dev libao-dev
-              rm -rf /tmp/vgmstream-src
-              git clone --depth 1 https://github.com/vgmstream/vgmstream.git /tmp/vgmstream-src
-              cd /tmp/vgmstream-src
-              ./autogen.sh
-              ./configure --disable-jni --disable-vgmstream123
-              make -j"$(nproc)"
-              sudo make install
-            }
+            echo "vgmstream-cli not found; downloading pinned official release (r2168)..."
+            VGMSTREAM_TAG="r2168"
+            VGMSTREAM_ZIP="$RUNNER_TEMP/vgmstream-linux.zip"
+            curl -fsSL -o "$VGMSTREAM_ZIP" \
+              "https://github.com/vgmstream/vgmstream/releases/download/${VGMSTREAM_TAG}/vgmstream-linux.zip"
+            echo "2dfdfddda68e0e36e62f20dc050a4e45f4bc3318c7efeadf8a063df646d57c84  $VGMSTREAM_ZIP" | sha256sum -c -
+            rm -rf "$VGMSTREAM_DIR"
+            mkdir -p "$VGMSTREAM_DIR"
+            unzip -q -o "$VGMSTREAM_ZIP" -d "$VGMSTREAM_DIR"
+            chmod +x "$VGMSTREAM_DIR/vgmstream-cli"
+            echo "$VGMSTREAM_DIR" >> "$GITHUB_PATH"
+            export PATH="$VGMSTREAM_DIR:$PATH"
           fi
           chmod +x Tools/convert_fsb_to_wav.sh
           Tools/convert_fsb_to_wav.sh
