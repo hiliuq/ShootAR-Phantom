@@ -298,7 +298,7 @@ namespace ShootAR.Phantom
 			Button btn = null;
 			Action refresh = delegate {
 				SetButtonKind(btn, state ? ButtonKind.Primary : ButtonKind.Ghost);
-				SetButtonLabel(btn, (state ? "ON" : "OFF") + "  " + label);
+				SetButtonLabel(btn, (state ? "BẬT" : "TẮT") + "  " + label);
 			};
 			btn = Button(parent, name, "", ButtonKind.Primary, delegate {
 				state = !state;
@@ -386,19 +386,35 @@ namespace ShootAR.Phantom
 
 		public static string WeaponClassLabel(Net.WeaponSpec w) {
 			if (w == null) return "";
-			return w.Category;
+			return CategoryLabel(w.Category);
+		}
+
+		public static string CategoryLabel(string category) {
+			switch (category) {
+				case "Pistol": return "SÚNG LỤC";
+				case "Revolver": return "Ổ XOAY";
+				case "SMG": return "TIỂU LIÊN";
+				case "Assault Rifle": return "SÚNG TRƯỜNG";
+				case "Battle Rifle": return "SÚNG CHIẾN ĐẤU";
+				case "Shotgun": return "SÚNG ĐẠN";
+				case "Sniper": return "BẮN TỈA";
+				case "LMG": return "SÚNG MÁY";
+				case "Marksman": return "XẠ THỦ";
+				case "Energy": return "NĂNG LƯỢNG";
+				default: return (category ?? "").ToUpperInvariant();
+			}
 		}
 
 		public static string FireModeLabel(Net.WeaponSpec w) {
 			if (w == null) return "";
-			if (w.IsAutomatic) return "AUTO";
-			if (w.IsBurst) return "BURST";
-			if (w.Category == "Shotgun") return "PUMP";
-			return "SEMI";
+			if (w.IsAutomatic) return "TỰ ĐỘNG";
+			if (w.IsBurst) return "LOẠT";
+			if (w.Category == "Shotgun") return "BƠM";
+			return "ĐƠN PHÁT";
 		}
 
 		public static string ShortStat(Net.WeaponSpec w) {
-			return Mathf.RoundToInt(w.Damage) + " DMG  ·  " + FireModeLabel(w);
+			return "SÁT THƯƠNG " + Mathf.RoundToInt(w.Damage) + "  ·  " + FireModeLabel(w);
 		}
 	}
 }

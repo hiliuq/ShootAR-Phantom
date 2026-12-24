@@ -188,6 +188,7 @@ fabric.properties
 *.lo
 *.o
 *.obj
+!Assets/Resources/Models/**/*.obj
 
 # Precompiled Headers
 *.gch

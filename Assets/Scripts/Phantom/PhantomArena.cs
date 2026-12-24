@@ -20,6 +20,48 @@ namespace ShootAR.Phantom
 		private const float MoveSpeed = 4.3f;
 		private const float DragSensitivity = 0.14f;
 		private const float PoseHzNormal = 20f, PoseHzLowEnd = 10f;
+		public static bool ArCameraMode = true;
+
+		// ---- AR Camera ----
+		private WebCamTexture arCamTex;
+		private RawImage arCamImage;
+		private AspectRatioFitter arCamFitter;
+		private Canvas arCamCanvas;
+		private bool arCamRequested;
+		private int arCamFailFrames;
+
+		// ---- Non-ARCore motion tracking (PDR / compass / GPS) ----
+		private float stepLowPass = 1f;
+		private float stepCooldown;
+		private int stepCount;
+		private float compassYawOffset;
+		private bool compassOffsetReady;
+		private float lastLookAt;
+		private float gpsLastLat, gpsLastLon;
+		private bool gpsHasFix;
+		private double gpsLastTs;
+		private bool locationStarted;
+
+		// ---- Camera colour-vest / motion aim assist ----
+		private readonly float[] camPrevLum = new float[25];
+		private readonly float[] camCurLum = new float[25];
+		private bool camSamplesReady;
+		private float camSampleAt;
+		private float motionAssist;
+		private float vestAssist;
+
+		// ---- CTF flags ----
+		private readonly Dictionary<int, GameObject> flagObjs = new Dictionary<int, GameObject>();
+		private readonly Dictionary<int, Text> flagLabels = new Dictionary<int, Text>();
+
+		// ---- AR Ammo / Supply Boxes ----
+		private readonly Dictionary<string, GameObject> ammoBoxObjs = new Dictionary<string, GameObject>();
+		private readonly List<string> ammoBoxScratch = new List<string>();
+		private string nearestBoxId = "";
+		private string nearestBoxKind = "ammo";
+		private float nearestBoxDist = 999f;
+		private bool reticleOnTarget;
+		private float lastPickupToastShownAt;
 
 		// ---- Session / world ----
 		private LanController lan;
@@ -49,6 +91,12 @@ namespace ShootAR.Phantom
 		private float reloadEnd, reloadTotal;
 		private float recoilVis, recoilVel;
 		private float wallHitSoundAt;
+		private float lastEnemyRevealAt = -10f;
+		private float fireFlashAt = -10f;
+
+		// ---- Host-only hitbox debug ----
+		private bool debugHitboxes;
+		private Material debugLineMat;
 
 		// ---- Avatars ----
 		private class Avatar
@@ -92,21 +140,472 @@ namespace ShootAR.Phantom
 			lan.OnNet += HandleNet;
 			gyroGain = PlayerPrefs.GetFloat("phantom.gyroGain", 0.85f);
 			gyroOn = PlayerPrefs.GetInt("phantom.gyro", SystemInfo.supportsGyroscope ? 1 : 0) == 1;
+			ArCameraMode = PlayerPrefs.GetInt("phantom.armode", ArCameraMode ? 1 : 0) == 1;
+			debugHitboxes = PhantomSettings.DebugHitboxes;
+			lastLookAt = Time.unscaledTime;
+			if (PhantomSettings.Torch) PhantomTorch.SetSafe(true);
 			BuildWorld();
 			BuildHud();
 			BuildFx();
+			if (PhantomSettings.Gps) StartLocationTracking();
 			curWeapon = lan.Self != null ? lan.Self.WeaponId : (PhantomSettings.LastWeapon ?? WeaponCatalog.DefaultId);
 			EquipViewModel(curWeapon);
 			wasAlive = IsAlive;
 			if (IsAlive && lan.Self != null) SyncFromServerSpawn(lan.Self.Pos, lan.Self.Yaw);
 			PhantomAudio.PlayMusic("bgm_arena");
 			ApplyQualitySettings();
-			ShowBanner("MATCH LIVE", "ELIMINATE THE OTHER GHOSTS");
+			ShowBanner("TRẬN ĐẤU BẮT ĐẦU", "HẠ GỤC TẤT CẢ ĐỐI THỦ");
 			entered = true;
 		}
 
 		private void OnDestroy() {
 			if (lan != null) lan.OnNet -= HandleNet;
+			StopArCamera();
+			StopLocationTracking();
+			PhantomTorch.Set(false);
+		}
+
+		// ==================================================================
+		// AR Camera Background (rear WebCamTexture passthrough)
+		// ==================================================================
+		private void BuildArCameraBackground() {
+			if (!ArCameraMode) return;
+#if UNITY_2018_3_OR_NEWER && UNITY_ANDROID && !UNITY_EDITOR
+			if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera)) {
+				if (!arCamRequested) {
+					arCamRequested = true;
+					UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Camera);
+				}
+			}
+#endif
+			var cgo = new GameObject("ArCameraCanvas", typeof(Canvas), typeof(CanvasScaler));
+			cgo.transform.SetParent(world, false);
+			arCamCanvas = cgo.GetComponent<Canvas>();
+			arCamCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+			arCamCanvas.worldCamera = cam;
+			arCamCanvas.planeDistance = 120f;
+			arCamCanvas.sortingOrder = -100;
+
+			var rgo = new GameObject("ArCameraFeed", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+			rgo.transform.SetParent(cgo.transform, false);
+			var rt = (RectTransform)rgo.transform;
+			rt.anchorMin = Vector2.zero;
+			rt.anchorMax = Vector2.one;
+			rt.offsetMin = Vector2.zero;
+			rt.offsetMax = Vector2.zero;
+
+			arCamImage = rgo.GetComponent<RawImage>();
+			arCamImage.color = Color.white;
+			arCamImage.raycastTarget = false;
+			arCamFitter = rgo.GetComponent<AspectRatioFitter>();
+			arCamFitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+			arCamFitter.aspectRatio = 16f / 9f;
+
+			TryStartArCamera();
+		}
+
+		private void TryStartArCamera() {
+			if (!ArCameraMode || arCamTex != null) return;
+#if UNITY_2018_3_OR_NEWER && UNITY_ANDROID && !UNITY_EDITOR
+			if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera)) return;
+#elif UNITY_ANDROID && !UNITY_EDITOR
+			// Unity 2018.2 has no UnityEngine.Android.Permission API; the bootstrap requests
+			// camera access through the legacy authorization path and WebCamTexture.Play()
+			// triggers the native Android 6+ camera permission prompt as a fallback.
+			if (!arCamRequested) {
+				arCamRequested = true;
+				try {
+					if (!Application.HasUserAuthorization(UserAuthorization.WebCam))
+						Application.RequestUserAuthorization(UserAuthorization.WebCam);
+				} catch (System.Exception) { }
+			}
+#endif
+			WebCamDevice[] devices = WebCamTexture.devices;
+			if (devices == null || devices.Length == 0) {
+				if (arCamImage != null) arCamImage.color = PhantomTheme.Hex("07090E");
+				return;
+			}
+			string picked = devices[0].name;
+			for (int i = 0; i < devices.Length; i++) {
+				if (!devices[i].isFrontFacing) { picked = devices[i].name; break; }
+			}
+			bool lowRes = PhantomSettings.LowEnd || (lan != null && lan.LowEnd);
+			arCamTex = lowRes
+				? new WebCamTexture(picked, 640, 480, 24)
+				: new WebCamTexture(picked, 1280, 720, 30);
+			arCamTex.Play();
+			if (arCamImage != null) {
+				arCamImage.texture = arCamTex;
+				arCamImage.color = Color.white;
+			}
+		}
+
+		private void UpdateArCamera() {
+			if (!ArCameraMode) return;
+			if (arCamTex == null) { TryStartArCamera(); return; }
+			if (arCamImage == null || arCamTex.width <= 16) return;
+			float ratio = (float)arCamTex.width / Mathf.Max(1f, arCamTex.height);
+			if (arCamFitter != null) arCamFitter.aspectRatio = ratio;
+			float scaleY = arCamTex.videoVerticallyMirrored ? -1f : 1f;
+			arCamImage.rectTransform.localEulerAngles = new Vector3(0f, 0f, -arCamTex.videoRotationAngle);
+			arCamImage.rectTransform.localScale = new Vector3(1f, scaleY, 1f);
+		}
+
+		private void StopArCamera() {
+			if (arCamTex != null) {
+				if (arCamTex.isPlaying) arCamTex.Stop();
+				Destroy(arCamTex);
+				arCamTex = null;
+			}
+		}
+
+		// ==================================================================
+		// AR Ammo Boxes (synced from server)
+		// ==================================================================
+		private GameObject BuildAmmoBoxVisual(string id, string kind, Vector3 p) {
+			var root = new GameObject("SupplyBox_" + id);
+			root.transform.SetParent(world, false);
+			root.transform.position = new Vector3(p.x, 0.32f, p.z);
+
+			Color crate = PhantomTheme.Hex("2F4B2C");
+			Color band = PhantomTheme.Yellow;
+			Color glow = PhantomTheme.Cyan;
+			if (kind == "shield") { crate = PhantomTheme.Hex("154166"); band = PhantomTheme.Cyan; glow = PhantomTheme.Cyan; }
+			else if (kind == "medkit") { crate = PhantomTheme.Hex("EAEAEA"); band = PhantomTheme.Danger; glow = PhantomTheme.Green; }
+			else if (kind == "uav") { crate = PhantomTheme.Hex("3B1E5E"); band = PhantomTheme.Yellow; glow = PhantomTheme.Purple; }
+
+			Prim(PrimitiveType.Cube, "Crate", root.transform, Vector3.zero, Vector3.zero, new Vector3(0.46f, 0.30f, 0.32f), crate);
+			Prim(PrimitiveType.Cube, "Band", root.transform, new Vector3(0f, 0.02f, 0f), Vector3.zero, new Vector3(0.48f, 0.07f, 0.34f), band);
+			Prim(PrimitiveType.Cube, "TopLatch", root.transform, new Vector3(0f, 0.17f, 0f), Vector3.zero, new Vector3(0.18f, 0.05f, 0.12f), glow);
+			Prim(PrimitiveType.Cylinder, "GroundRing", root.transform, new Vector3(0f, -0.30f, 0f), Vector3.zero, new Vector3(0.75f, 0.015f, 0.75f), glow);
+			return root;
+		}
+
+		private void UpdateAmmoBoxes(float dt) {
+			if (lan == null) return;
+			if (lan.LastPickupToastAt > lastPickupToastShownAt && !string.IsNullOrEmpty(lan.LastPickupToast)) {
+				lastPickupToastShownAt = lan.LastPickupToastAt;
+				ShowToast(lan.LastPickupToast);
+			}
+			float t = Time.unscaledTime;
+			nearestBoxId = "";
+			nearestBoxKind = "ammo";
+			nearestBoxDist = 999f;
+			foreach (var kv in lan.AmmoBoxes) {
+				string kind;
+				if (!lan.AmmoBoxKinds.TryGetValue(kv.Key, out kind)) kind = "ammo";
+				GameObject go;
+				if (!ammoBoxObjs.TryGetValue(kv.Key, out go) || go == null) {
+					go = BuildAmmoBoxVisual(kv.Key, kind, kv.Value);
+					ammoBoxObjs[kv.Key] = go;
+				}
+				float bob = 0.34f + Mathf.Sin(t * 2.6f + kv.Value.x) * 0.07f;
+				go.transform.position = new Vector3(kv.Value.x, bob, kv.Value.z);
+				go.transform.Rotate(0f, 45f * dt, 0f, Space.World);
+
+				float dx = pos.x - kv.Value.x;
+				float dz = pos.z - kv.Value.z;
+				float d = Mathf.Sqrt(dx * dx + dz * dz);
+				if (d < nearestBoxDist) {
+					nearestBoxDist = d;
+					nearestBoxId = kv.Key;
+					nearestBoxKind = kind;
+				}
+			}
+			ammoBoxScratch.Clear();
+			foreach (var kv in ammoBoxObjs) {
+				if (!lan.AmmoBoxes.ContainsKey(kv.Key)) ammoBoxScratch.Add(kv.Key);
+			}
+			for (int i = 0; i < ammoBoxScratch.Count; i++) {
+				string key = ammoBoxScratch[i];
+				if (ammoBoxObjs[key] != null) Destroy(ammoBoxObjs[key]);
+				ammoBoxObjs.Remove(key);
+			}
+		}
+
+		// ==================================================================
+		// Non-ARCore tracking: step counting (PDR), compass, optional GPS
+		// ==================================================================
+		private void UpdateTracking(float dt, bool alive) {
+			// --- Shake-to-reload + pedometer step pulse ---
+			if (!alive || !posInit) { stepLowPass = 1f; return; }
+			Vector3 acc = Input.acceleration;
+			float mag = acc.magnitude;
+			stepLowPass = Mathf.Lerp(stepLowPass, mag, Mathf.Clamp01(dt * 11f));
+			stepCooldown -= dt;
+			if (stepCooldown <= 0f && mag > 1.34f && stepLowPass < mag) {
+				stepCooldown = 0.30f;
+				stepCount++;
+				// Dead-reckoning pulse while walking: nudges the avatar with real steps, clamped in arena.
+				if (PhantomSettings.Pdr && movingNow) {
+					float yr = yaw * Mathf.Deg2Rad;
+					Vector3 np = pos + new Vector3(Mathf.Sin(yr), 0f, Mathf.Cos(yr)) * 0.16f;
+					np.y = 0f;
+					float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
+					if (r > Hitboxes.BoundsRadius) { float k = Hitboxes.BoundsRadius / r; np.x *= k; np.z *= k; }
+					pos = np;
+					poseTimer = Mathf.Min(poseTimer, 0.03f);
+				}
+				// Vigorous shake reloads the current weapon (when not full and not already reloading).
+				if (PhantomSettings.ShakeReload && mag > 2.35f && !reloading && spec != null && visMag < spec.Magazine && visReserve > 0) {
+					StartReload();
+					ShowToast("LẮC ĐIỆN THOẠI ĐỂ NẠP ĐẠN");
+				}
+			}
+		}
+
+		private void UpdateCompass(float dt, bool canPlay) {
+			if (!canPlay || !PhantomSettings.Compass) { compassOffsetReady = false; return; }
+			try {
+				if (!Input.compass.enabled) Input.compass.enabled = true;
+				float heading = Input.compass.trueHeading;
+				if (float.IsNaN(heading) || heading < 0f) return;
+				if (!compassOffsetReady) {
+					compassOffsetReady = true;
+					compassYawOffset = yaw - heading;
+					return;
+				}
+				// Only gently nudge heading when the player is not actively dragging/gyro aiming.
+				if (!gyroOn && Time.unscaledTime - lastLookAt > 0.6f) {
+					float target = compassYawOffset + heading;
+					yaw = Mathf.LerpAngle(yaw, target, Mathf.Clamp01(dt * 1.6f));
+				}
+			}
+			catch (System.Exception) { }
+		}
+
+		private void StartLocationTracking() {
+			locationStarted = true;
+#if UNITY_2018_3_OR_NEWER && UNITY_ANDROID && !UNITY_EDITOR
+			try {
+				if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission("android.permission.ACCESS_FINE_LOCATION"))
+					UnityEngine.Android.Permission.RequestUserPermission("android.permission.ACCESS_FINE_LOCATION");
+			} catch (System.Exception) { }
+#endif
+			try {
+				if (!Input.location.isEnabledByUser) { ShowToast("GPS ĐANG TẮT TRÊN THIẾT BỊ"); return; }
+				if (Input.location.status == LocationServiceStatus.Stopped) Input.location.Start(2f, 0.5f);
+			}
+			catch (System.Exception) { }
+		}
+
+		private void StopLocationTracking() {
+			if (!locationStarted) return;
+			locationStarted = false;
+			try { Input.location.Stop(); } catch (System.Exception) { }
+		}
+
+		private void UpdateGps(float dt, bool canPlay) {
+			if (!PhantomSettings.Gps || !locationStarted || !canPlay) return;
+			try {
+				if (Input.location.status != LocationServiceStatus.Running) return;
+				LocationInfo d = Input.location.lastData;
+				if (d.timestamp == gpsLastTs || d.timestamp <= 0.0) return;
+				gpsLastTs = d.timestamp;
+				// Require a reasonably accurate fix (< 15 m) before applying displacement.
+				if (d.horizontalAccuracy > 15f || d.horizontalAccuracy < 0f) return;
+				if (!gpsHasFix) {
+					gpsHasFix = true; gpsLastLat = d.latitude; gpsLastLon = d.longitude; return;
+				}
+				double dLat = d.latitude - gpsLastLat;
+				double dLon = d.longitude - gpsLastLon;
+				gpsLastLat = d.latitude; gpsLastLon = d.longitude;
+				double metersN = dLat * 111320.0;
+				double metersE = dLon * 111320.0 * System.Math.Cos(d.latitude * System.Math.PI / 180.0);
+				double dist = System.Math.Sqrt(metersN * metersN + metersE * metersE);
+				if (dist < 0.6 || dist > 25.0) return; // ignore jitter & teleport jumps
+				Vector3 np = pos + new Vector3((float)metersE, 0f, (float)metersN);
+				np.y = 0f;
+				float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
+				if (r > Hitboxes.BoundsRadius) { float k = Hitboxes.BoundsRadius / r; np.x *= k; np.z *= k; }
+				pos = np;
+				poseTimer = Mathf.Min(poseTimer, 0.04f);
+			}
+			catch (System.Exception) { }
+		}
+
+		// ==================================================================
+		// Colour-vest / motion aim assist (samples AR camera without ARCore)
+		// ==================================================================
+		private void UpdateAimAssist() {
+			if (!PhantomSettings.AimAssist || arCamTex == null || !arCamTex.isPlaying || arCamTex.width <= 16 || arCamTex.height <= 16) {
+				motionAssist = 0f; vestAssist = 0f; camSamplesReady = false; return;
+			}
+			float now = Time.unscaledTime;
+			if (now < camSampleAt) return;
+			camSampleAt = now + (PhantomSettings.LowEnd ? 0.34f : 0.20f);
+			Color32[] px;
+			try { px = arCamTex.GetPixels32(); }
+			catch (System.Exception) { return; }
+			if (px == null) return;
+			int w = arCamTex.width, h = arCamTex.height;
+			int sx = Mathf.Clamp((int)(w * 0.30f), 2, w - 3);
+			int ex = Mathf.Clamp((int)(w * 0.70f), 2, w - 3);
+			int sy = Mathf.Clamp((int)(h * 0.28f), 2, h - 3);
+			int ey = Mathf.Clamp((int)(h * 0.72f), 2, h - 3);
+			int idx = 0, vivid = 0;
+			for (int gy = 0; gy < 5; gy++) {
+				int y = sy + (ey - sy) * gy / 4;
+				for (int gx = 0; gx < 5; gx++) {
+					int x = sx + (ex - sx) * gx / 4;
+					Color32 c = px[y * w + x];
+					float r = c.r / 255f, g = c.g / 255f, b = c.b / 255f;
+					float maxc = Mathf.Max(r, Mathf.Max(g, b));
+					float minc = Mathf.Min(r, Mathf.Min(g, b));
+					camCurLum[idx++] = 0.299f * r + 0.587f * g + 0.114f * b;
+					float sat = maxc > 0.05f ? (maxc - minc) / maxc : 0f;
+					if (sat > 0.42f && maxc > 0.26f) vivid++;
+				}
+			}
+			if (camSamplesReady) {
+				float diff = 0f;
+				for (int i = 0; i < 25; i++) diff += Mathf.Abs(camCurLum[i] - camPrevLum[i]);
+				diff /= 25f;
+				motionAssist = Mathf.Lerp(motionAssist, Mathf.Clamp01((diff - 0.030f) * 11f), 0.55f);
+			}
+			else camSamplesReady = true;
+			for (int i = 0; i < 25; i++) camPrevLum[i] = camCurLum[i];
+			vestAssist = Mathf.Lerp(vestAssist, Mathf.Clamp01((vivid / 25f - 0.16f) * 1.9f), 0.45f);
+		}
+
+		private float AimAssistStrength { get { return PhantomSettings.AimAssist ? Mathf.Max(vestAssist, motionAssist * 0.85f) : 0f; } }
+
+		private Vec3 ApplyAimAssist(Vec3 dir) {
+			float assist = AimAssistStrength;
+			if (assist <= 0.04f || lan == null) return dir;
+			LanPlayer self = lan.Self;
+			if (self == null) return dir;
+			Vec3 eye = Hitboxes.EyeFor(new Vec3(pos.x, 0f, pos.z), self.Height);
+			Vec3 bestDir = dir;
+			float bestAng = 999f;
+			foreach (var op in lan.Players) {
+				if (op.Id == lan.SelfId || !op.Alive) continue;
+				if ((lan.Mode == "tdm" || lan.Mode == "ctf" || lan.Mode == "infection") && op.Team == self.Team) continue;
+				float sc = Hitboxes.ScaleForHeight(op.Height);
+				Vec3 aimAt = new Vec3(op.Pos.x, op.Pos.y + 1.20f * sc, op.Pos.z);
+				Vec3 to = aimAt - eye;
+				float l = to.Length();
+				if (l < 0.5f) continue;
+				Vec3 nd = to / l;
+				float dot = Mathf.Clamp(Vec3.Dot(dir, nd), -1f, 1f);
+				float ang = Mathf.Acos(dot) * Mathf.Rad2Deg;
+				if (ang < bestAng) { bestAng = ang; bestDir = nd; }
+			}
+			float cone = 5.5f + 4.5f * assist;
+			if (bestAng > cone) return dir;
+			float k = Mathf.Clamp01((1f - bestAng / cone) * (0.22f + 0.26f * assist));
+			return new Vec3(dir.X + (bestDir.X - dir.X) * k, dir.Y + (bestDir.Y - dir.Y) * k, dir.Z + (bestDir.Z - dir.Z) * k).Normalized();
+		}
+
+		private void SetArAnchor() {
+			yaw = 0f;
+			pitch = 0f;
+			compassOffsetReady = false;
+			PhantomSettings.ArAnchorYaw = 0f;
+			if (SystemInfo.supportsGyroscope && gyroOn) Input.gyro.enabled = true;
+			PhantomSettings.Save();
+			ShowToast("ĐÃ ĐẶT GỐC AR");
+			PhantomAudio.PlayUi("ui_click");
+		}
+
+		// ==================================================================
+		// CTF flags (world visuals synced from server snapshots)
+		// ==================================================================
+		private GameObject BuildFlagVisual(int team) {
+			var root = new GameObject("Flag_" + team);
+			root.transform.SetParent(world, false);
+			Color col = TeamColor(team);
+			Prim(PrimitiveType.Cylinder, "Pole", root.transform, new Vector3(0f, 1.15f, 0f), Vector3.zero, new Vector3(0.055f, 1.15f, 0.055f), PhantomTheme.Hex("C9CEDB"));
+			Prim(PrimitiveType.Cube, "Banner", root.transform, new Vector3(0.34f, 1.82f, 0f), Vector3.zero, new Vector3(0.68f, 0.44f, 0.045f), col);
+			Prim(PrimitiveType.Cylinder, "Base", root.transform, new Vector3(0f, 0.025f, 0f), Vector3.zero, new Vector3(1.25f, 0.025f, 1.25f), PhantomTheme.WithAlpha(col, 1f));
+			return root;
+		}
+
+		private void UpdateFlags() {
+			if (lan == null) return;
+			bool ctf = lan.Mode == "ctf";
+			for (int t = 0; t < 2; t++) {
+				GameObject go;
+				if (!flagObjs.TryGetValue(t, out go) || go == null) {
+					if (!ctf) continue;
+					go = BuildFlagVisual(t);
+					flagObjs[t] = go;
+				}
+				if (go.activeSelf != ctf) go.SetActive(ctf);
+				if (!ctf) continue;
+				LanFlag f = lan.Flags[t];
+				float bob = f.AtHome ? Mathf.Sin(Time.unscaledTime * 2.2f + t) * 0.035f : 0f;
+				go.transform.position = new Vector3(f.Pos.x, bob, f.Pos.z);
+			}
+		}
+
+		// ==================================================================
+		// Host-only hitbox debug wireframes (10-part boxes, height-scaled)
+		// ==================================================================
+		private void OnRenderObject() {
+			if (!debugHitboxes || lan == null || cam == null || Camera.current != cam) return;
+			if (debugLineMat == null) {
+				Shader sh = Shader.Find("Hidden/Internal-Colored");
+				if (sh == null) return;
+				debugLineMat = new Material(sh);
+				debugLineMat.hideFlags = HideFlags.HideAndDontSave;
+				debugLineMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+				debugLineMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+				debugLineMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+				debugLineMat.SetInt("_ZWrite", 0);
+				debugLineMat.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.LessEqual);
+			}
+			if (!debugLineMat.SetPass(0)) return;
+			GL.PushMatrix();
+			GL.LoadProjectionMatrix(cam.projectionMatrix);
+			GL.modelview = cam.worldToCameraMatrix;
+			GL.Begin(GL.LINES);
+			foreach (var p in lan.Players) {
+				if (!p.Alive) continue;
+				float sc = Hitboxes.ScaleForHeight(p.Height);
+				Vector3 feet = new Vector3(p.Pos.x, p.Pos.y, p.Pos.z);
+				Quaternion rot = Quaternion.Euler(0f, p.Yaw, 0f);
+				for (int i = 0; i < Hitboxes.Defs.Length; i++) {
+					HitboxDef h = Hitboxes.Defs[i];
+					Color col;
+					switch (h.Kind) {
+						case HitboxKind.Head: col = PhantomTheme.Danger; break;
+						case HitboxKind.Torso: col = PhantomTheme.Cyan; break;
+						case HitboxKind.ArmLeft: case HitboxKind.ArmRight: col = PhantomTheme.Yellow; break;
+						default: col = PhantomTheme.Green; break;
+					}
+					GL.Color(col);
+					Vector3 c = feet + rot * (new Vector3(h.Center.X, h.Center.Y, h.Center.Z) * sc);
+					if (h.IsSphere) DrawDebugSphere(c, h.HalfExtents.X * sc, rot);
+					else DrawDebugBox(c, (Vector3)h.HalfExtents * sc, rot);
+				}
+			}
+			GL.End();
+			GL.PopMatrix();
+		}
+
+		private static void DrawDebugBox(Vector3 c, Vector3 he, Quaternion rot) {
+			Vector3[] p = new Vector3[8];
+			for (int i = 0; i < 8; i++) {
+				Vector3 l = new Vector3((i & 1) == 0 ? -he.x : he.x, (i & 2) == 0 ? -he.y : he.y, (i & 4) == 0 ? -he.z : he.z);
+				p[i] = c + rot * l;
+			}
+			int[] e = { 0,1,1,3,3,2,2,0, 4,5,5,7,7,6,6,4, 0,4,1,5,2,6,3,7 };
+			for (int i = 0; i < e.Length; i += 2) { GL.Vertex(p[e[i]]); GL.Vertex(p[e[i+1]]); }
+		}
+
+		private static void DrawDebugSphere(Vector3 c, float r, Quaternion rot) {
+			const int seg = 12;
+			for (int axis = 0; axis < 3; axis++) {
+				for (int i = 0; i < seg; i++) {
+					float a0 = i * Mathf.PI * 2f / seg, a1 = (i + 1) * Mathf.PI * 2f / seg;
+					Vector3 v0, v1;
+					if (axis == 0) { v0 = new Vector3(0f, Mathf.Cos(a0) * r, Mathf.Sin(a0) * r); v1 = new Vector3(0f, Mathf.Cos(a1) * r, Mathf.Sin(a1) * r); }
+					else if (axis == 1) { v0 = new Vector3(Mathf.Cos(a0) * r, 0f, Mathf.Sin(a0) * r); v1 = new Vector3(Mathf.Cos(a1) * r, 0f, Mathf.Sin(a1) * r); }
+					else { v0 = new Vector3(Mathf.Cos(a0) * r, Mathf.Sin(a0) * r, 0f); v1 = new Vector3(Mathf.Cos(a1) * r, Mathf.Sin(a1) * r, 0f); }
+					GL.Vertex(c + rot * v0); GL.Vertex(c + rot * v1);
+				}
+			}
 		}
 
 		// ==================================================================
@@ -123,8 +622,19 @@ namespace ShootAR.Phantom
 		private Color TeamColor(int team) { return (team & 1) == 0 ? PhantomTheme.Cyan : PhantomTheme.Hex("FFB02E"); }
 
 		private Color PlayerColor(int slot, int team) {
-			if (lan != null && lan.Mode == "tdm") return TeamColor(team);
+			if (lan != null) {
+				if (lan.Mode == "infection") return (team & 1) == 0 ? PhantomTheme.Cyan : PhantomTheme.Danger;
+				if (lan.Mode == "tdm" || lan.Mode == "ctf") return TeamColor(team);
+			}
 			return SlotColor(slot);
+		}
+
+		public static void SwitchArCameraMode(bool realAr) {
+			ArCameraMode = realAr;
+			PlayerPrefs.SetInt("phantom.armode", realAr ? 1 : 0);
+			PlayerPrefs.Save();
+			if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "Multiplayer")
+				UnityEngine.SceneManagement.SceneManager.LoadScene("Multiplayer");
 		}
 
 		private static Vector3 XZ(float angleDeg, float radius) {
@@ -171,13 +681,18 @@ namespace ShootAR.Phantom
 			camGo.transform.SetParent(world, false);
 			cam = camGo.AddComponent<Camera>();
 			cam.clearFlags = CameraClearFlags.SolidColor;
-			cam.backgroundColor = PhantomTheme.Hex("07090E");
+			cam.backgroundColor = ArCameraMode ? new Color(0f, 0f, 0f, 0f) : PhantomTheme.Hex("07090E");
 			cam.fieldOfView = 72f;
 			cam.nearClipPlane = 0.05f;
 			cam.farClipPlane = 140f;
 			cam.allowMSAA = !PhantomSettings.LowEnd;
-			cam.transform.position = new Vector3(0f, Hitboxes.EyeHeight, 0f);
+			cam.transform.position = new Vector3(0f, Hitboxes.EyeHeightFor(lan != null && lan.Self != null ? lan.Self.Height : Hitboxes.DefaultPlayerHeight), 0f);
 			camT = cam.transform;
+
+			if (ArCameraMode) {
+				BuildArCameraBackground();
+				return;
+			}
 
 			// ---- Floor discs (cylinder: height 2 * scale.y, diameter scale.xz) ----
 			Prim(PrimitiveType.Cylinder, "FloorOuterGlow", world, new Vector3(0, -0.075f, 0), Vector3.zero, new Vector3(30.2f, 0.02f, 30.2f), PhantomTheme.Hex("3A100E"));
@@ -280,6 +795,12 @@ namespace ShootAR.Phantom
 			Prim(PrimitiveType.Cube, "Gun", body, new Vector3(0.22f, 1.28f, 0.42f), Vector3.zero, new Vector3(0.07f, 0.12f, 0.5f), PhantomTheme.Hex("2C303B"));
 			Prim(PrimitiveType.Cube, "GunTip", body, new Vector3(0.22f, 1.30f, 0.68f), Vector3.zero, new Vector3(0.05f, 0.05f, 0.08f), accent);
 
+			// In AR Camera mode each phone/player uses an invisible humanoid silhouette hitbox (Hitboxes.Defs).
+			// Hide the solid primitive body so the real person stays visible on camera.
+			if (ArCameraMode) {
+				body.gameObject.SetActive(false);
+			}
+
 			// World-space nameplate + health bar.
 			var npGo = new GameObject("Nameplate", typeof(RectTransform), typeof(Canvas));
 			npGo.transform.SetParent(root.transform, false);
@@ -341,6 +862,9 @@ namespace ShootAR.Phantom
 				float curYaw = rt.eulerAngles.y;
 				float y = Mathf.LerpAngle(curYaw, av.targetYaw, k);
 				rt.rotation = Quaternion.Euler(0f, y, 0f);
+				float hScale = Hitboxes.ScaleForHeight(p.Height);
+				rt.localScale = Vector3.one * hScale;
+				if (av.nameText != null) av.nameText.text = p.Name + " (" + Mathf.RoundToInt(p.Height * 100f) + "cm)";
 				if (av.nameplate != null && camT != null) av.nameplate.rotation = camT.rotation;
 				if (av.hpFill != null) av.hpFill.rectTransform.localScale = new Vector3(Mathf.Clamp01(p.Health / 100f), 1f, 1f);
 			}
@@ -457,7 +981,8 @@ namespace ShootAR.Phantom
 					SpawnSpark(point, col, 0.09f);
 					if (!playedWall && now - wallHitSoundAt > 0.06f) {
 						playedWall = true; wallHitSoundAt = now;
-						PhantomAudio.PlayAux("impact_wall", 0.45f);
+						Vector3 worldPoint = point;
+						PhantomAudio.PlayAux3D("impact_wall", worldPoint, 0.55f, 1f, 1.5f, 26f);
 					}
 				}
 			}
@@ -478,7 +1003,7 @@ namespace ShootAR.Phantom
 				nextFireAt = 0f;
 				wasAlive = true;
 				if (lan.Self != null) SyncFromServerSpawn(lan.Self.Pos, lan.Self.Yaw);
-				ShowBanner("REMATCH LIVE", "ELIMINATE THE OTHER GHOSTS");
+				ShowBanner("BẮT ĐẦU TRẬN ĐẤU", lan.Mode == "infection" ? "SINH TỒN TRƯỚC DỊCH BỆNH" : (lan.Mode == "ctf" ? "CƯỚP CỜ VỀ CĂN CỨ" : "HẠ GỤC ĐỐI THỦ"));
 			}
 			else if (type == NetProtocol.PlayerRespawned) {
 				if (Json.GetString(p, "playerId", "") == lan.SelfId) {
@@ -507,11 +1032,20 @@ namespace ShootAR.Phantom
 			else if (type == NetProtocol.HealthUpdate) {
 				if (m.PlayerId == lan.SelfId) {
 					FlashDamage();
+					lastEnemyRevealAt = now;
 					if (!Json.GetBool(p, "killed", false)) PhantomAudio.PlayAux("hit_armor", 0.55f);
+					if (PhantomSettings.Vibration) { try { Handheld.Vibrate(); } catch (System.Exception) { } }
 				}
 			}
 			else if (type == NetProtocol.AmmoUpdate) {
 				ResyncAmmo();
+			}
+			else if (type == NetProtocol.AmmoBoxCollected) {
+				if (Json.GetString(p, "playerId", "") == lan.SelfId) {
+					int added = Json.GetInt(p, "added", 0);
+					ResyncAmmo();
+					ShowToast("+" + added + " ĐẠN");
+				}
 			}
 			else if (type == NetProtocol.ReloadConfirmed) {
 				reloading = true;
@@ -528,7 +1062,7 @@ namespace ShootAR.Phantom
 						ResyncAmmo();
 						if (pickerOpen) ClosePicker();
 						WeaponSpec ws = WeaponCatalog.Get(wid);
-						ShowToast("LOADOUT: " + (ws != null ? ws.Name.ToUpperInvariant() : wid));
+						ShowToast("ĐÃ ĐỔI VŨ KHÍ: " + (ws != null ? ws.Name.ToUpperInvariant() : wid));
 					}
 				}
 			}
@@ -539,12 +1073,18 @@ namespace ShootAR.Phantom
 				string killerId = Json.GetString(p, "killerId", "");
 				bool head = Json.GetBool(p, "headshot", false);
 				string wid = Json.GetString(p, "weaponId", "");
-				PushFeed(killerName, victimName, head, killerId == lan.SelfId);
+				bool ownKill = killerId == lan.SelfId;
+				PushFeed(killerName, victimName, head, ownKill);
+				LanPlayer vp = lan != null ? lan.GetPlayer(victimId) : null;
+				Vector3 vpos = vp != null ? vp.Pos : (lan != null && lan.Self != null ? lan.Self.Pos : Vector3.zero);
+				if (!ownKill) PhantomAudio.PlayAux3D(victimId == lan.SelfId ? "player_down" : "hit_target", vpos, 0.75f, 1f, 2f, 28f);
+				if (Json.GetBool(p, "converted", false)) ShowToast(victimName + " ĐÃ BIẾN THÀNH NHIỄM!");
 				if (victimId == lan.SelfId) {
 					WeaponSpec kw = WeaponCatalog.Get(wid);
-					deathKillerText = killerName + "  ·  " + (kw != null ? kw.Name : wid) + (head ? "  ·  HEADSHOT" : "");
+					deathKillerText = killerName + "  ·  " + (kw != null ? kw.Name : wid) + (head ? "  ·  BẮN ĐẦU" : "");
 					reloading = false;
 					FlashDamage();
+					if (PhantomSettings.Vibration) { try { Handheld.Vibrate(); } catch (System.Exception) { } }
 				}
 			}
 			else if (type == NetProtocol.Error) {
@@ -566,7 +1106,7 @@ namespace ShootAR.Phantom
 				BuildResultOverlay();
 			}
 			else if (type == NetProtocol.ServerShutdown) {
-				ShowToast("HOST CLOSED THE ROOM");
+				ShowToast("CHỦ PHÒNG ĐÃ ĐÓNG PHÒNG");
 			}
 		}
 
@@ -613,10 +1153,10 @@ namespace ShootAR.Phantom
 		// ==================================================================
 		private void StartReload() {
 			if (!IsAlive || reloading || spec == null || !posInit || overlayBlocksPlay) return;
-			if (visMag >= spec.Magazine) { ShowToast("MAGAZINE FULL"); return; }
+			if (visMag >= spec.Magazine) { ShowToast("BĂNG ĐẠN ĐÃ ĐẦY"); return; }
 			if (visReserve <= 0) {
 				PhantomAudio.PlayAux("empty_click", 0.8f);
-				ShowToast("NO RESERVE AMMO");
+				ShowToast("KHÔNG CÒN ĐẠN DỰ TRỮ");
 				return;
 			}
 			reloading = true;
@@ -641,11 +1181,14 @@ namespace ShootAR.Phantom
 				: Mathf.Max(0.05f, 1f / Mathf.Max(0.05f, spec.FireRate));
 			nextFireAt = now + cycle + 0.012f;
 			Vec3 d = WeaponCatalog.AimDirection(yaw, pitch);
+			d = ApplyAimAssist(d);
 			lan.SendShoot(new Vector3(d.X, d.Y, d.Z));
 			visMag = Mathf.Max(0, visMag - rounds);
 			PhantomAudio.PlayWeaponFire(spec.Id, 1f);
 			if (vm != null) vm.Fire(Mathf.Clamp(spec.Recoil / 4.5f, 0.25f, 1.6f));
 			recoilVis = Mathf.Min(7f, recoilVis + spec.Recoil * 0.22f + 0.25f);
+			fireFlashAt = now;
+			if (PhantomSettings.Torch) PhantomTorch.SetSafe(true);
 			if (PhantomSettings.Vibration) { try { Handheld.Vibrate(); } catch (System.Exception) { } }
 		}
 
@@ -684,14 +1227,19 @@ namespace ShootAR.Phantom
 				EquipViewModel(self.WeaponId);
 			}
 
+			UpdateArCamera();
 			UpdateAvatars(dt);
+			UpdateAmmoBoxes(dt);
+			UpdateFlags();
+			UpdateAimAssist();
 			UpdateFx(dt);
 
 			// Camera.
 			if (camT != null) {
 				recoilVis = Mathf.SmoothDamp(recoilVis, 0f, ref recoilVel, 0.10f, 100f, dt);
 				float bob = (movingNow && alive) ? Mathf.Sin(Time.unscaledTime * 9.5f) * 0.028f : 0f;
-				Vector3 eye = new Vector3(pos.x, Hitboxes.EyeHeight + bob, pos.z);
+				float eyeH = Hitboxes.EyeHeightFor(lan != null && lan.Self != null ? lan.Self.Height : Hitboxes.DefaultPlayerHeight);
+				Vector3 eye = new Vector3(pos.x, eyeH + bob, pos.z);
 				camT.position = eye;
 				camT.rotation = Quaternion.Euler(-(pitch + recoilVis), yaw, 0f);
 				if (vm != null) {

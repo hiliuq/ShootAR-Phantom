@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using ShootAR.Net;
 using UnityEngine;
@@ -47,56 +48,105 @@ namespace ShootAR.Phantom
 			var panelRt = PhantomUI.Panel(overlay, "PausePanel", PhantomTheme.Surface, PhantomTheme.Accent, false, 3f);
 			PhantomUI.Center(panelRt, 0f, 0f, 1040f, 860f);
 
-			var title = PhantomUI.Label(panelRt, "Title", "PAUSED", 62, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
+			var title = PhantomUI.Label(panelRt, "Title", "TẠM DỪNG", 58, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
 			PhantomUI.Place(title.rectTransform, 0f, 1f, 44f, -26f, 520f, 76f);
-			var sub = PhantomUI.Label(panelRt, "Sub", lan.RoomCode + "  ·  " + (lan.Mode == "tdm" ? "TEAM DEATHMATCH" : "FREE FOR ALL") + "  ·  " + (lan.IsHost ? "HOSTING" : "CLIENT"), 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
+			var sub = PhantomUI.Label(panelRt, "Sub", lan.RoomCode + "  ·  " + ModeLabel(lan.Mode) + "  ·  " + (lan.IsHost ? "CHỦ PHÒNG" : "KHÁCH"), 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
 			PhantomUI.Place(sub.rectTransform, 1f, 1f, -44f, -40f, 560f, 28f);
 
 			// ---- Controls box ----
 			var boxRt = PhantomUI.Panel(panelRt, "SettingsBox", PhantomTheme.WithAlpha(PhantomTheme.Hex("0E0E12"), 0.92f), PhantomTheme.SurfaceLine, true, 2f);
 			PhantomUI.Place(boxRt, 0f, 1f, 44f, -128f, 952f, 382f);
 
-			var sensLabel = PhantomUI.Label(boxRt, "SensLabel", "LOOK SENSITIVITY  " + PhantomSettings.Sensitivity.ToString("0.00") + "x", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+			var sensLabel = PhantomUI.Label(boxRt, "SensLabel", "ĐỘ NHẠY NGẮM  " + PhantomSettings.Sensitivity.ToString("0.00") + "x", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
 			PhantomUI.Place(sensLabel.rectTransform, 0f, 1f, 28f, -18f, 600f, 30f);
 			var slider = PhantomUI.Slider(boxRt, "SensSlider", 0.4f, 2.6f, PhantomSettings.Sensitivity, delegate(float v) {
 				PhantomSettings.Sensitivity = v;
-				if (sensLabel != null) sensLabel.text = "LOOK SENSITIVITY  " + v.ToString("0.00") + "x";
+				if (sensLabel != null) sensLabel.text = "ĐỘ NHẠY NGẮM  " + v.ToString("0.00") + "x";
 			});
 			PhantomUI.Place((RectTransform)slider.transform, 0f, 1f, 28f, -62f, 896f, 44f);
 
-			PhantomUI.ToggleButton(boxRt, "InvertY", "INVERT Y", PhantomSettings.InvertY, delegate(bool on) { PhantomSettings.InvertY = on; PhantomSettings.Save(); }, 290f, 62f);
-			PhantomUI.Place((RectTransform)boxRt.Find("InvertY"), 0f, 1f, 28f, -136f, 290f, 62f);
+			PhantomUI.ToggleButton(boxRt, "InvertY", "ĐẢO TRỤC Y", PhantomSettings.InvertY, delegate(bool on) { PhantomSettings.InvertY = on; PhantomSettings.Save(); }, 290f, 54f);
+			PhantomUI.Place((RectTransform)boxRt.Find("InvertY"), 0f, 1f, 28f, -126f, 290f, 54f);
 
-			PhantomUI.ToggleButton(boxRt, "Gyro", "GYRO AIM", gyroOn, delegate(bool on) {
+			PhantomUI.ToggleButton(boxRt, "Gyro", "CON QUAY GYRO", gyroOn, delegate(bool on) {
 				gyroOn = on && SystemInfo.supportsGyroscope;
 				PlayerPrefs.SetInt("phantom.gyro", gyroOn ? 1 : 0);
 				if (SystemInfo.supportsGyroscope) Input.gyro.enabled = gyroOn;
-				ShowToast(gyroOn ? "GYRO AIM ENABLED" : (on ? "NO GYROSCOPE ON THIS DEVICE" : "GYRO AIM DISABLED"));
-			}, 290f, 62f);
-			PhantomUI.Place((RectTransform)boxRt.Find("Gyro"), 0.5f, 1f, 0f, -136f, 290f, 62f);
+				ShowToast(gyroOn ? "ĐÃ BẬT CON QUAY GYRO" : (on ? "THIẾT BỊ KHÔNG CÓ GYRO" : "ĐÃ TẮT CON QUAY GYRO"));
+			}, 290f, 54f);
+			PhantomUI.Place((RectTransform)boxRt.Find("Gyro"), 0.5f, 1f, 0f, -126f, 290f, 54f);
 
-			PhantomUI.ToggleButton(boxRt, "LowEnd", "LOW-END MODE", PhantomSettings.LowEnd, delegate(bool on) {
+			PhantomUI.ToggleButton(boxRt, "LowEnd", "CHẾ ĐỘ MÁY YẾU", PhantomSettings.LowEnd, delegate(bool on) {
 				PhantomSettings.LowEnd = on;
 				ApplyQualitySettings();
 				PhantomSettings.Save();
-			}, 290f, 62f);
-			PhantomUI.Place((RectTransform)boxRt.Find("LowEnd"), 1f, 1f, -28f, -136f, 290f, 62f);
+			}, 290f, 54f);
+			PhantomUI.Place((RectTransform)boxRt.Find("LowEnd"), 1f, 1f, -28f, -126f, 290f, 54f);
 
-			var note = PhantomUI.Label(boxRt, "Note", "THE HOST IS AUTHORITATIVE. THE MATCH CONTINUES WHILE THIS MENU IS OPEN.\nDRAG THE RIGHT SIDE TO AIM · LEFT STICK TO MOVE · KEYBOARD WASD + SPACE", 15, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.UpperLeft, true);
-			PhantomUI.Place(note.rectTransform, 0f, 1f, 28f, -224f, 890f, 74f);
+			PhantomUI.ToggleButton(boxRt, "ShakeReload", "LẮC ĐIỆN THOẠI NẠP ĐẠN", PhantomSettings.ShakeReload, delegate(bool on) {
+				PhantomSettings.ShakeReload = on;
+				PhantomSettings.Save();
+				ShowToast(on ? "ĐÃ BẬT LẮC ĐỂ NẠP ĐẠN" : "ĐÃ TẮT LẮC ĐỂ NẠP ĐẠN");
+			}, 290f, 54f);
+			PhantomUI.Place((RectTransform)boxRt.Find("ShakeReload"), 0f, 1f, 28f, -190f, 290f, 54f);
+
+			PhantomUI.ToggleButton(boxRt, "AimAssist", "HỖ TRỢ NGẮM MÀU ÁO", PhantomSettings.AimAssist, delegate(bool on) {
+				PhantomSettings.AimAssist = on;
+				PhantomSettings.Save();
+				ShowToast(on ? "ĐÃ BẬT HỖ TRỢ NGẮM" : "ĐÃ TẮT HỖ TRỢ NGẮM");
+			}, 290f, 54f);
+			PhantomUI.Place((RectTransform)boxRt.Find("AimAssist"), 0.5f, 1f, 0f, -190f, 290f, 54f);
+
+			bool realAr = ArCameraMode;
+			Button arBtn = null;
+			Action refreshAr = delegate {
+				PhantomUI.SetButtonKind(arBtn, realAr ? ButtonKind.Primary : ButtonKind.Ghost);
+				PhantomUI.SetButtonLabel(arBtn, realAr ? "CAMERA: THỰC TẾ" : "CAMERA: CẦN ẢO");
+			};
+			arBtn = PhantomUI.Button(boxRt, "ArMode", "", ButtonKind.Primary, delegate {
+				realAr = !realAr;
+				refreshAr();
+				PhantomAudio.PlayUi("ui_toggle");
+				ShowToast(realAr ? "ĐANG CHUYỂN SANG CAMERA THỰC TẾ…" : "ĐANG CHUYỂN SANG CẢNH ẢO…");
+				SwitchArCameraMode(realAr);
+			}, 20);
+			arBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(290f, 54f);
+			PhantomUI.Place((RectTransform)arBtn.transform, 1f, 1f, -28f, -190f, 290f, 54f);
+			refreshAr();
+
+			PhantomUI.ToggleButton(boxRt, "Torch", "ĐÈN PIN", PhantomSettings.Torch, delegate(bool on) {
+				PhantomSettings.Torch = on;
+				PhantomSettings.Save();
+				PhantomTorch.SetSafe(on);
+				ShowToast(on ? "ĐÃ BẬT ĐÈN PIN" : "ĐÃ TẮT ĐÈN PIN");
+			}, 290f, 54f);
+			PhantomUI.Place((RectTransform)boxRt.Find("Torch"), 0f, 1f, 28f, -254f, 290f, 54f);
+
+			if (lan.IsHost) {
+				PhantomUI.ToggleButton(boxRt, "DebugHitboxes", "HIỆN HỘP VA CHẠM", PhantomSettings.DebugHitboxes, delegate(bool on) {
+					PhantomSettings.DebugHitboxes = on;
+					PhantomSettings.Save();
+					debugHitboxes = on;
+					ShowToast(on ? "ĐÃ BẬT HỘP VA CHẠM (CHỈ CHỦ PHÒNG)" : "ĐÃ TẮT HỘP VA CHẠM");
+				}, 290f, 54f);
+				PhantomUI.Place((RectTransform)boxRt.Find("DebugHitboxes"), 0.5f, 1f, 0f, -254f, 290f, 54f);
+			}
+
+			var note = PhantomUI.Label(boxRt, "Note", "MÁY CHỦ PHÒNG KIỂM SOÁT MỌI PHÁT BẮN · TRẬN ĐẤU VẪN TIẾP DIỄN KHI TẠM DỪNG", 15, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.MiddleLeft, false);
+			PhantomUI.Place(note.rectTransform, 0f, 1f, 28f, -326f, 890f, 34f);
 
 			// ---- Actions ----
-			PhantomUI.Button(panelRt, "ResumeBtn", "RESUME MATCH", ButtonKind.Primary, delegate { TogglePause(false); }, 28);
+			PhantomUI.Button(panelRt, "ResumeBtn", "TIẾP TỤC TRẬN ĐẤU", ButtonKind.Primary, delegate { TogglePause(false); }, 28);
 			PhantomUI.Place((RectTransform)panelRt.Find("ResumeBtn"), 0f, 1f, 44f, -540f, 952f, 84f);
 
-			PhantomUI.Button(panelRt, "LeaveBtn", lan.IsHost ? "END MATCH & CLOSE ROOM" : "LEAVE MATCH", ButtonKind.Danger, delegate { LeaveToMenu(false); }, 24);
+			PhantomUI.Button(panelRt, "LeaveBtn", lan.IsHost ? "KẾT THÚC & ĐÓNG PHÒNG" : "RỜI TRẬN ĐẤU", ButtonKind.Danger, delegate { LeaveToMenu(false); }, 24);
 			PhantomUI.Place((RectTransform)panelRt.Find("LeaveBtn"), 0f, 1f, 44f, -650f, 600f, 76f);
 
 			if (lan.HasOtherHumans) {
-				var info = PhantomUI.Label(panelRt, "Info", lan.PlayerCount + " PLAYERS CONNECTED", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
+				var info = PhantomUI.Label(panelRt, "Info", lan.PlayerCount + " NGƯỜI ĐANG KẾT NỐI", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
 				PhantomUI.Place(info.rectTransform, 1f, 1f, -44f, -672f, 320f, 30f);
 			}
-			var ver = PhantomUI.Label(panelRt, "Ver", "SHOOTAR PHANTOM EDITION  v" + PhantomSettings.Version, 15, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerLeft);
+			var ver = PhantomUI.Label(panelRt, "Ver", "SHOOTAR BẢN PHANTOM  v" + PhantomSettings.Version, 15, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerLeft);
 			PhantomUI.Place(ver.rectTransform, 0f, 0f, 44f, 22f, 600f, 24f);
 		}
 
@@ -107,7 +157,7 @@ namespace ShootAR.Phantom
 			if (resultOpen) return;
 			LanPlayer self = lan.Self;
 			if (self != null && lan.Phase == "playing" && self.Alive) {
-				ShowToast("YOU CAN ONLY SWITCH LOADOUT WHILE WAITING TO RESPAWN");
+				ShowToast("CHỈ ĐƯỢC ĐỔI VŨ KHÍ KHI ĐANG CHỜ HỒI SINH");
 				return;
 			}
 			pauseOpen = false;
@@ -128,9 +178,9 @@ namespace ShootAR.Phantom
 			var panelRt = PhantomUI.Panel(overlay, "PickerPanel", PhantomTheme.Surface, PhantomTheme.Cyan, false, 3f);
 			PhantomUI.Center(panelRt, 0f, 0f, 1500f, 900f);
 
-			var title = PhantomUI.Label(panelRt, "Title", "SELECT LOADOUT", 52, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
+			var title = PhantomUI.Label(panelRt, "Title", "CHỌN VŨ KHÍ", 50, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
 			PhantomUI.Place(title.rectTransform, 0f, 1f, 36f, -22f, 760f, 64f);
-			var sub = PhantomUI.Label(panelRt, "Sub", "SWITCHING IS ALLOWED ONLY WHILE YOU ARE WAITING TO RESPAWN  ·  AMMO RESETS TO A FULL MAGAZINE", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight, true);
+			var sub = PhantomUI.Label(panelRt, "Sub", "CHỈ ĐỔI KHI ĐANG CHỜ HỒI SINH  ·  ĐẠN TỰ NẠP ĐẦY BĂNG", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight, true);
 			PhantomUI.Place(sub.rectTransform, 1f, 1f, -36f, -34f, 760f, 46f);
 
 			var list = PhantomUI.MakeScroll(panelRt, "WeaponList", 10f);
@@ -144,9 +194,9 @@ namespace ShootAR.Phantom
 				BuildPickerRow(list, w);
 			}
 
-			PhantomUI.Button(panelRt, "ClosePickerBtn", "BACK", ButtonKind.Secondary, delegate { ClosePicker(); }, 24);
+			PhantomUI.Button(panelRt, "ClosePickerBtn", "QUAY LẠI", ButtonKind.Secondary, delegate { ClosePicker(); }, 24);
 			PhantomUI.Place((RectTransform)panelRt.Find("ClosePickerBtn"), 0f, 0f, 36f, 26f, 240f, 66f);
-			var cur = PhantomUI.Label(panelRt, "Current", "CURRENT: " + (spec != null ? spec.Name.ToUpperInvariant() : curWeapon), 19, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleRight);
+			var cur = PhantomUI.Label(panelRt, "Current", "HIỆN TẠI: " + (spec != null ? spec.Name.ToUpperInvariant() : curWeapon), 19, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleRight);
 			PhantomUI.Place(cur.rectTransform, 1f, 0f, -36f, 38f, 900f, 34f);
 		}
 
@@ -168,7 +218,7 @@ namespace ShootAR.Phantom
 			var stats = PhantomUI.Label(row, "Stats", PhantomUI.ShortStat(w), 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
 			PhantomUI.Place(stats.rectTransform, 0f, 0.5f, 560f, 0f, 660f, 30f);
 
-			var btn = PhantomUI.Button(row, "Equip", selected ? "EQUIPPED" : "EQUIP", selected ? ButtonKind.Ghost : ButtonKind.Cyan, delegate {
+			var btn = PhantomUI.Button(row, "Equip", selected ? "ĐANG DÙNG" : "CHỌN", selected ? ButtonKind.Ghost : ButtonKind.Cyan, delegate {
 				if (lan != null) lan.ChangeWeapon(wid);
 				ClosePicker();
 			}, 20);
@@ -183,9 +233,13 @@ namespace ShootAR.Phantom
 			CloseAllOverlays();
 			resultOpen = true;
 
-			bool tdm = lan.Mode == "tdm";
+			bool tdm = lan.Mode == "tdm" || lan.Mode == "ctf";
 			bool draw, win;
-			if (tdm) {
+			if (lan.Mode == "infection") {
+				draw = false;
+				win = lan.WinnerTeam >= 0 && lan.Self != null && lan.WinnerTeam == lan.Self.Team;
+			}
+			else if (tdm) {
 				draw = lan.WinnerTeam < 0;
 				win = !draw && lan.Self != null && lan.WinnerTeam == lan.Self.Team;
 			}
@@ -194,29 +248,31 @@ namespace ShootAR.Phantom
 				win = !draw && lan.WinnerId == lan.SelfId;
 			}
 			Color headCol = draw ? PhantomTheme.Yellow : (win ? PhantomTheme.Cyan : PhantomTheme.Danger);
-			string headline = draw ? "DRAW" : (win ? "VICTORY" : "DEFEAT");
-			string reason = lan.EndReason == "time" ? "TIME EXPIRED" : (lan.EndReason == "kill_limit" ? "KILL LIMIT REACHED" : (lan.EndReason == "players" ? "NOT ENOUGH PLAYERS" : lan.EndReason.ToUpperInvariant()));
+			string headline = draw ? "HÒA" : (win ? "CHIẾN THẮNG" : "THẤT BẠI");
+			string reason = EndReasonLabel(lan.EndReason);
 
 			PhantomUI.StretchImg(overlay, "ResultDim", PhantomTheme.Solid, new Color(0.015f, 0.015f, 0.025f, 0.88f), true);
 			var panelRt = PhantomUI.Panel(overlay, "ResultPanel", PhantomTheme.Surface, headCol, false, 3f);
 			PhantomUI.Center(panelRt, 0f, 0f, 1540f, 900f);
 
 			// ---- Left column: headline + summary ----
-			var tag = PhantomUI.Label(panelRt, "Tag", "MATCH COMPLETE", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+			var tag = PhantomUI.Label(panelRt, "Tag", "KẾT THÚC TRẬN ĐẤU", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
 			PhantomUI.Place(tag.rectTransform, 0f, 1f, 44f, -30f, 400f, 26f);
 			var head = PhantomUI.Label(panelRt, "Headline", headline, 112, headCol, PhantomTheme.Title, TextAnchor.MiddleLeft);
 			PhantomUI.Place(head.rectTransform, 0f, 1f, 40f, -62f, 700f, 130f);
 			var headLine = PhantomUI.Img(panelRt, "HeadRule", PhantomTheme.Solid, headCol);
 			PhantomUI.Place(headLine.rectTransform, 0f, 1f, 44f, -202f, 280f, 5f);
 
-			var mode = PhantomUI.Label(panelRt, "Mode", (tdm ? "TEAM DEATHMATCH" : "FREE FOR ALL") + "  ·  " + reason, 24, PhantomTheme.Text, PhantomTheme.Bold, TextAnchor.UpperLeft);
+			var mode = PhantomUI.Label(panelRt, "Mode", ModeLabel(lan.Mode) + "  ·  " + reason, 24, PhantomTheme.Text, PhantomTheme.Bold, TextAnchor.UpperLeft);
 			PhantomUI.Place(mode.rectTransform, 0f, 1f, 44f, -226f, 640f, 34f);
 
 			int dur = Mathf.RoundToInt(Mathf.Max(0f, lan.MatchDuration));
-			var durT = PhantomUI.Label(panelRt, "Dur", "DURATION  " + (dur / 60).ToString("00") + ":" + (dur % 60).ToString("00") + "  ·  KILL LIMIT " + lan.KillLimit, 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			string ruleTxt = lan.Mode == "ctf" ? "MỤC TIÊU " + lan.CaptureLimit + " LẦN CƯỚP CỜ"
+				: (lan.Mode == "infection" ? "KẺ NHIỄM HẠ HẾT NGƯỜI SỐNG" : "GIỚI HẠN HẠ GỤC " + lan.KillLimit);
+			var durT = PhantomUI.Label(panelRt, "Dur", "THỜI LƯỢNG  " + (dur / 60).ToString("00") + ":" + (dur % 60).ToString("00") + "  ·  " + ruleTxt, 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(durT.rectTransform, 0f, 1f, 44f, -270f, 640f, 28f);
 
-			var scoreHead = PhantomUI.Label(panelRt, "ScoreHead", "SCOREBOARD", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			var scoreHead = PhantomUI.Label(panelRt, "ScoreHead", "BẢNG ĐIỂM", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(scoreHead.rectTransform, 0f, 1f, 44f, -328f, 400f, 28f);
 
 			var scoreBox = PhantomUI.Panel(panelRt, "ScoreBox", PhantomTheme.WithAlpha(PhantomTheme.Hex("0E0E12"), 0.94f), PhantomTheme.SurfaceLine, true, 2f);
@@ -226,71 +282,95 @@ namespace ShootAR.Phantom
 
 			// Action buttons.
 			if (lan.IsHost) {
-				PhantomUI.Button(panelRt, "RematchBtn", "REMATCH", ButtonKind.Primary, delegate {
+				PhantomUI.Button(panelRt, "RematchBtn", "ĐẤU LẠI", ButtonKind.Primary, delegate {
 					if (lan != null) lan.Rematch();
 					CloseAllOverlays();
-					ShowBanner("STARTING REMATCH", "WAITING FOR THE SERVER...");
+					ShowBanner("BẮT ĐẦU VÁN MỚI", "ĐANG CHỜ MÁY CHỦ...");
 				}, 28);
 				PhantomUI.Place((RectTransform)panelRt.Find("RematchBtn"), 0f, 0f, 44f, 112f, 300f, 78f);
 
-				PhantomUI.Button(panelRt, "LobbyBtn", "RETURN TO LOBBY", ButtonKind.Cyan, delegate {
+				PhantomUI.Button(panelRt, "LobbyBtn", "VỀ PHÒNG CHỜ", ButtonKind.Cyan, delegate {
 					if (lan != null) lan.BackToLobby();
 					CloseAllOverlays();
-					ShowBanner("RETURNING TO LOBBY", "WAITING FOR THE SERVER...");
+					ShowBanner("QUAY LẠI PHÒNG CHỜ", "ĐANG CHỜ MÁY CHỦ...");
 				}, 24);
 				PhantomUI.Place((RectTransform)panelRt.Find("LobbyBtn"), 0f, 0f, 360f, 112f, 304f, 78f);
 
-				PhantomUI.Button(panelRt, "LeaveResultBtn", "CLOSE ROOM", ButtonKind.Danger, delegate { LeaveToMenu(false); }, 22);
+				PhantomUI.Button(panelRt, "LeaveResultBtn", "ĐÓNG PHÒNG", ButtonKind.Danger, delegate { LeaveToMenu(false); }, 22);
 				PhantomUI.Place((RectTransform)panelRt.Find("LeaveResultBtn"), 0f, 0f, 44f, 28f, 620f, 66f);
 			}
 			else {
 				var wait = PhantomUI.Panel(panelRt, "WaitBox", PhantomTheme.WithAlpha(PhantomTheme.Hex("0E0E12"), 0.94f), PhantomTheme.SurfaceLine, true, 2f);
 				PhantomUI.Place(wait, 0f, 0f, 44f, 112f, 620f, 78f);
-				var waitT = PhantomUI.Label(wait, "W", "WAITING FOR HOST TO START A REMATCH OR RETURN TO LOBBY...", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleCenter, true);
+				var waitT = PhantomUI.Label(wait, "W", "ĐANG CHỜ CHỦ PHÒNG BẮT ĐẦU VÁN MỚI HOẶC VỀ PHÒNG CHỜ...", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleCenter, true);
 				PhantomUI.Stretch(waitT.rectTransform, 14f, 14f, 6f, 6f);
-				PhantomUI.Button(panelRt, "LeaveResultBtn", "LEAVE MATCH", ButtonKind.Danger, delegate { LeaveToMenu(false); }, 24);
+				PhantomUI.Button(panelRt, "LeaveResultBtn", "RỜI TRẬN ĐẤU", ButtonKind.Danger, delegate { LeaveToMenu(false); }, 24);
 				PhantomUI.Place((RectTransform)panelRt.Find("LeaveResultBtn"), 0f, 0f, 44f, 28f, 620f, 66f);
 			}
 
 			// ---- Right column: standings ----
-			var stHead = PhantomUI.Label(panelRt, "StHead", tdm ? "TEAM SCORE" : "STANDINGS", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			var stHead = PhantomUI.Label(panelRt, "StHead", tdm ? "ĐIỂM ĐỘI" : "XẾP HẠNG", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(stHead.rectTransform, 0f, 1f, 712f, -30f, 400f, 28f);
 			var stBox = PhantomUI.Panel(panelRt, "StandBox", PhantomTheme.WithAlpha(PhantomTheme.Hex("0E0E12"), 0.94f), PhantomTheme.SurfaceLine, true, 2f);
 			PhantomUI.Place(stBox, 0f, 1f, 712f, -68f, 784f, 778f);
 			var stTxt = PhantomUI.Label(stBox, "StandText", BuildStandingsText(tdm), 24, PhantomTheme.Text, PhantomTheme.Mono, TextAnchor.UpperLeft, false);
 			PhantomUI.Stretch(stTxt.rectTransform, 22f, 18f, 18f, 16f);
 
-			var ver = PhantomUI.Label(panelRt, "Ver", "SHOOTAR PHANTOM EDITION  v" + PhantomSettings.Version + "  ·  ROOM " + lan.RoomCode, 15, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerRight);
+			var ver = PhantomUI.Label(panelRt, "Ver", "SHOOTAR BẢN PHANTOM  v" + PhantomSettings.Version + "  ·  PHÒNG " + lan.RoomCode, 15, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerRight);
 			PhantomUI.Place(ver.rectTransform, 1f, 0f, -30f, 24f, 760f, 24f);
 		}
 
 		private string BuildScoreSummary(bool tdm, bool draw) {
 			var sb = new System.Text.StringBuilder();
-			if (tdm) {
+			if (lan.Mode == "infection") {
+				int infected = 0, survivors = 0;
+				for (int i = 0; i < lan.Players.Count; i++) {
+					LanPlayer p = lan.Players[i];
+					if (p == null || !p.Connected) continue;
+					if (p.Team == 1) infected++; else survivors++;
+				}
+				sb.Append("<color=#FF4D4D>NHIỄM</color>  ").Append(infected.ToString().PadLeft(3)).Append('\n');
+				sb.Append("<color=#38E0F8>SỐNG SÓT</color> ").Append(survivors.ToString().PadLeft(3)).Append('\n');
+				sb.Append('\n');
+				LanPlayer selfInf = lan.Self;
+				if (selfInf != null) sb.Append("BẠN: ").Append(selfInf.Team == 1 ? "KẺ NHIỄM" : "NGƯỜI SỐNG SÓT").Append('\n');
+				sb.Append(infected > 0 && survivors == 0 ? "BẦY NHIỄM ĐÃ LAN HẾT" : "NGƯỜI SỐNG SÓT ĐÃ TRỤ ĐƯỢC");
+			}
+			else if (lan.Mode == "ctf") {
+				int a = lan.CtfScores != null && lan.CtfScores.Length > 0 ? lan.CtfScores[0] : 0;
+				int b = lan.CtfScores != null && lan.CtfScores.Length > 1 ? lan.CtfScores[1] : 0;
+				sb.Append("<color=#38E0F8>LAM</color>   ").Append(a.ToString().PadLeft(3)).Append('\n');
+				sb.Append("<color=#FFB02E>CAM</color>  ").Append(b.ToString().PadLeft(3)).Append('\n');
+				sb.Append('\n');
+				sb.Append(draw ? "KHÔNG CÓ ĐỘI THẮNG" : (lan.WinnerTeam == 0 ? "ĐỘI LAM THẮNG TRẬN" : "ĐỘI CAM THẮNG TRẬN")).Append('\n');
+				if (lan.Self != null) sb.Append("ĐỘI CỦA BẠN: ").Append(lan.Self.Team == 0 ? "LAM" : "CAM");
+				sb.Append('\n').Append("CƯỚP CỜ THẮNG: ").Append(lan.CaptureLimit);
+			}
+			else if (tdm) {
 				int a = lan.TeamScores.Count > 0 ? lan.TeamScores[0] : 0;
 				int b = lan.TeamScores.Count > 1 ? lan.TeamScores[1] : 0;
-				sb.Append("<color=#38E0F8>CYAN</color>   ").Append(a.ToString().PadLeft(3)).Append('\n');
-				sb.Append("<color=#FFB02E>AMBER</color>  ").Append(b.ToString().PadLeft(3)).Append('\n');
+				sb.Append("<color=#38E0F8>LAM</color>   ").Append(a.ToString().PadLeft(3)).Append('\n');
+				sb.Append("<color=#FFB02E>CAM</color>   ").Append(b.ToString().PadLeft(3)).Append('\n');
 				sb.Append('\n');
-				sb.Append(draw ? "NO WINNER" : (lan.WinnerTeam == 0 ? "CYAN TAKES THE MATCH" : "AMBER TAKES THE MATCH")).Append('\n');
-				if (lan.Self != null) sb.Append("YOUR TEAM: ").Append(lan.Self.Team == 0 ? "CYAN" : "AMBER");
+				sb.Append(draw ? "KHÔNG CÓ ĐỘI THẮNG" : (lan.WinnerTeam == 0 ? "ĐỘI LAM THẮNG TRẬN" : "ĐỘI CAM THẮNG TRẬN")).Append('\n');
+				if (lan.Self != null) sb.Append("ĐỘI CỦA BẠN: ").Append(lan.Self.Team == 0 ? "LAM" : "CAM");
 			}
 			else {
 				List<LanPlayer> st = SourceStandings();
 				if (st.Count > 0) {
 					LanPlayer top = st[0];
-					sb.Append("WINNER  ").Append(top.Name.ToUpperInvariant()).Append("  ·  ").Append(top.Kills).Append(" KILLS").Append('\n');
-					sb.Append("SCORE   ").Append(top.Score).Append('\n');
+					sb.Append("NGƯỜI THẮNG  ").Append(top.Name.ToUpperInvariant()).Append("  ·  ").Append(top.Kills).Append(" MẠNG HẠ").Append('\n');
+					sb.Append("ĐIỂM        ").Append(top.Score).Append('\n');
 				}
-				else sb.Append(draw ? "NO WINNER" : "MATCH OVER").Append('\n');
+				else sb.Append(draw ? "KHÔNG CÓ NGƯỜI THẮNG" : "TRẬN ĐẤU KẾT THÚC").Append('\n');
 				LanPlayer self = lan.Self;
 				if (self != null) {
 					sb.Append('\n');
-					sb.Append("<color=#EAC836>YOU</color>     ").Append(self.Kills).Append(" K  ·  ").Append(self.Deaths).Append(" D  ·  ").Append(self.Score).Append(" PTS").Append('\n');
+					sb.Append("<color=#EAC836>BẠN</color>      ").Append(self.Kills).Append(" H  ·  ").Append(self.Deaths).Append(" C  ·  ").Append(self.Score).Append(" ĐIỂM").Append('\n');
 					int rank = 1;
 					List<LanPlayer> all = SourceStandings();
 					for (int i = 0; i < all.Count; i++) if (all[i].Id == self.Id) { rank = i + 1; break; }
-					sb.Append("RANK    #").Append(rank).Append(" OF ").Append(all.Count);
+					sb.Append("HẠNG    #").Append(rank).Append(" / ").Append(all.Count);
 				}
 			}
 			return sb.ToString();
@@ -313,21 +393,54 @@ namespace ShootAR.Phantom
 		private string BuildStandingsText(bool tdm) {
 			List<LanPlayer> list = SourceStandings();
 			var sb = new System.Text.StringBuilder();
-			if (tdm) {
+			if (lan.Mode == "infection") {
+				int infected = 0, survivors = 0;
+				for (int i = 0; i < lan.Players.Count; i++) {
+					LanPlayer p = lan.Players[i];
+					if (p == null || !p.Connected) continue;
+					if (p.Team == 1) infected++; else survivors++;
+				}
+				sb.Append("<color=#FF4D4D>NHIỄM ").Append(infected).Append("</color>   —   <color=#38E0F8>SỐNG SÓT ").Append(survivors).Append("</color>\n\n");
+			}
+			else if (lan.Mode == "ctf") {
+				int a = lan.CtfScores != null && lan.CtfScores.Length > 0 ? lan.CtfScores[0] : 0;
+				int b = lan.CtfScores != null && lan.CtfScores.Length > 1 ? lan.CtfScores[1] : 0;
+				sb.Append("<color=#38E0F8>LAM ").Append(a).Append("</color>   —   <color=#FFB02E>CAM ").Append(b).Append("</color>  ·  THẮNG ").Append(lan.CaptureLimit).Append(" LẦN\n\n");
+			}
+			else if (lan.Mode == "tdm") {
 				int a = lan.TeamScores.Count > 0 ? lan.TeamScores[0] : 0;
 				int b = lan.TeamScores.Count > 1 ? lan.TeamScores[1] : 0;
-				sb.Append("<color=#38E0F8>CYAN ").Append(a).Append("</color>   —   <color=#FFB02E>").Append(b).Append(" AMBER</color>\n\n");
+				sb.Append("<color=#38E0F8>LAM ").Append(a).Append("</color>   —   <color=#FFB02E>CAM ").Append(b).Append("</color>\n\n");
 			}
-			sb.Append("<color=#8B8B92> #   GHOST            K   D   PTS</color>\n");
+			sb.Append("<color=#8B8B92> #   NGƯỜI CHƠI        H   C   ĐIỂM</color>\n");
 			for (int i = 0; i < list.Count && i < 9; i++) {
 				LanPlayer p = list[i];
 				string mark = p.Id == lan.SelfId ? "▸" : " ";
 				string row = mark + (i + 1).ToString().PadLeft(2) + "  " + Fit(p.Name.ToUpperInvariant(), 14) + " " + p.Kills.ToString().PadLeft(3) + " " + p.Deaths.ToString().PadLeft(3) + " " + p.Score.ToString().PadLeft(5);
-				if (tdm) row = "<color=" + (p.Team == 0 ? "#38E0F8" : "#FFB02E") + ">" + row + "</color>";
+				bool teamColor = lan.Mode == "tdm" || lan.Mode == "ctf";
+				if (lan.Mode == "infection") row = "<color=" + (p.Team == 1 ? "#FF4D4D" : "#38E0F8") + ">" + row + "</color>";
+				else if (teamColor) row = "<color=" + (p.Team == 0 ? "#38E0F8" : "#FFB02E") + ">" + row + "</color>";
 				if (p.Id == lan.SelfId) row = "<color=#EAC836>" + row + "</color>";
 				sb.Append(row).Append('\n');
 			}
 			return sb.ToString();
+		}
+
+		private static string ModeLabel(string mode) {
+			if (mode == "tdm") return "ĐẤU ĐỘI";
+			if (mode == "infection") return "NHIỄM";
+			if (mode == "ctf") return "CƯỚP CỜ";
+			return "TỰ DO";
+		}
+
+		private static string EndReasonLabel(string reason) {
+			if (reason == "time") return "HẾT THỜI GIAN";
+			if (reason == "kills" || reason == "kill_limit") return "ĐẠT GIỚI HẠN HẠ GỤC";
+			if (reason == "captures") return "ĐẠT SỐ LẦN CƯỚP CỜ";
+			if (reason == "infection") return "BẦY NHIỄM ĐÃ LAN HẾT";
+			if (reason == "players") return "KHÔNG ĐỦ NGƯỜI CHƠI";
+			if (string.IsNullOrEmpty(reason)) return "KẾT THÚC";
+			return (reason ?? "").ToUpperInvariant();
 		}
 	}
 }

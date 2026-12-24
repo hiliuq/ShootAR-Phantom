@@ -11,7 +11,7 @@ namespace ShootAR.Net
 		public string RoomName = "Phantom Arena";
 		public string HostName = "Host";
 		public string HostToken = "";
-		public string Mode = "ffa";          // ffa | tdm
+		public string Mode = "ffa";          // ffa | tdm | infection | ctf
 		public int KillLimit = 15;
 		public float TimeLimitSec = 300f;
 		public int MaxPlayers = 8;
@@ -30,7 +30,7 @@ namespace ShootAR.Net
 			if (string.IsNullOrEmpty(RoomName)) RoomName = "Phantom Arena";
 			if (RoomName.Length > 24) RoomName = RoomName.Substring(0, 24);
 			if (string.IsNullOrEmpty(HostName)) HostName = "Host";
-			Mode = (Mode == "tdm") ? "tdm" : "ffa";
+			Mode = (Mode == "tdm" || Mode == "infection" || Mode == "ctf") ? Mode : "ffa";
 			KillLimit = Clamp(KillLimit, 1, 99);
 			TimeLimitSec = ClampF(TimeLimitSec, 30f, 1800f);
 			MaxPlayers = Clamp(MaxPlayers, 2, Hitboxes.SlotCount);
@@ -114,6 +114,7 @@ namespace ShootAR.Net
 		public float Yaw;
 		public float Pitch;
 		public bool Alive;
+		public float Height = Hitboxes.DefaultPlayerHeight;
 		public float Health;
 		public float Armor;
 		public int Score;
@@ -129,6 +130,13 @@ namespace ShootAR.Net
 		public double LastPoseAt;
 		public int ShotsFired;
 		public int ShotsHit;
+	}
+
+	public sealed class ServerAmmoBox
+	{
+		public string Id;
+		public string Kind = "ammo"; // ammo | shield | medkit | uav
+		public Vec3 Pos;
 	}
 
 	internal sealed class ConnState
@@ -159,6 +167,25 @@ namespace ShootAR.Net
 		public const double RateCapacity = 120.0;
 		public const double RateRefillPerSec = 60.0;
 		public const float ArmorAbsorb = 0.5f;
+		public const int MaxAmmoBoxes = 5;
+		public const float AmmoBoxPickupRadius = 1.6f;
+		public const float PickupButtonRadius = 3.5f;
+		public const double AmmoBoxRespawnSec = 10.0;
+		public const int CtfCaptureLimit = 3;
+		public const float FlagPickupRadius = 1.35f;
+		public const float FlagCaptureRadius = 1.7f;
+
+		private readonly Vec3[] flagPos = { new Vec3(0f, 0f, 11f), new Vec3(0f, 0f, -11f) };
+		private readonly Vec3[] flagHome = { new Vec3(0f, 0f, 11f), new Vec3(0f, 0f, -11f) };
+		private readonly int[] flagCarrier = { -1, -1 };
+		private readonly int[] ctfScores = { 0, 0 };
+		private string infectionZeroId = "";
+
+		private static readonly string[] InitialSupplyKinds = { "ammo", "shield", "medkit", "uav" };
+
+		private readonly List<ServerAmmoBox> ammoBoxes = new List<ServerAmmoBox>();
+		private int nextAmmoBoxId = 1;
+		private double nextAmmoBoxSpawnAt;
 
 		private readonly ServerConfig config;
 		private readonly Action<Outbound> emit;
@@ -253,6 +280,7 @@ namespace ShootAR.Net
 				case NetProtocol.MatchStart: OnMatchStart(conn, msg, now); break;
 				case NetProtocol.ShootRequest: OnShoot(conn, msg, now); break;
 				case NetProtocol.ReloadRequest: OnReload(conn, now); break;
+				case NetProtocol.PickupRequest: OnPickupRequest(conn, msg, now); break;
 				case NetProtocol.PlayerPose: OnPose(conn, msg, now); break;
 				case NetProtocol.Ping: OnPing(conn, msg, now); break;
 				case NetProtocol.Heartbeat: break;
@@ -300,6 +328,8 @@ namespace ShootAR.Net
 			string token = Json.GetString(msg.Payload, "token", "");
 			string name = NetProtocol.SanitizeName(Json.GetString(msg.Payload, "name", ""), "Player");
 			string weaponId = Json.GetString(msg.Payload, "weaponId", WeaponCatalog.DefaultId);
+			bool hasHeight = msg.Payload != null && msg.Payload.ContainsKey("height");
+			float playerHeight = hasHeight ? Json.GetFloat(msg.Payload, "height", 0f) : 0f;
 
 			// --- Reconnect by token during a match ---
 			ServerPlayer existing;
@@ -309,6 +339,7 @@ namespace ShootAR.Net
 					return;
 				}
 				Attach(conn, existing, now, name);
+				if (Hitboxes.IsValidHeight(playerHeight)) existing.Height = playerHeight;
 				existing.Connected = true;
 				existing.ConnectionId = conn.Id;
 				existing.DisconnectedAt = 0;
@@ -331,6 +362,11 @@ namespace ShootAR.Net
 				return;
 			}
 
+			if (!hasHeight || !Hitboxes.IsValidHeight(playerHeight)) {
+				SendToConn(conn.Id, NetProtocol.JoinRejected, "", Json.Obj("reason", "invalid_height", "message", "Body height is required and must be strictly between 1.40m and 2.00m."));
+				return;
+			}
+
 			int slot = -1;
 			for (int i = 0; i < slots.Length; i++) { if (slots[i] == null) { slot = i; break; } }
 			if (slot < 0) {
@@ -346,7 +382,7 @@ namespace ShootAR.Net
 				Slot = slot, Id = "p" + (slot + 1), Name = name, Token = NewToken(),
 				WeaponId = weaponId, Connected = true, ConnectionId = conn.Id,
 				IsHostClient = conn.IsHost, Team = slot % 2, Ready = false,
-				Pos = spawn, Yaw = yaw, Pitch = 0f, Alive = true, Health = 100f, Armor = 50f,
+				Pos = spawn, Yaw = yaw, Pitch = 0f, Alive = true, Height = playerHeight, Health = 100f, Armor = 50f,
 				Mag = w.Magazine, Reserve = w.MaxReserve, LastPoseAt = now
 			};
 			slots[slot] = p;
@@ -471,12 +507,32 @@ namespace ShootAR.Net
 			nextHeartbeatAt = now + HeartbeatInterval;
 			tickCount = 0;
 			winnerId = ""; winnerTeam = -1; endReason = "";
+			ammoBoxes.Clear();
+			nextAmmoBoxId = 1;
+			for (int b = 0; b < MaxAmmoBoxes; b++)
+				SpawnAmmoBox(now, false, b < InitialSupplyKinds.Length ? InitialSupplyKinds[b] : null);
+			nextAmmoBoxSpawnAt = now + AmmoBoxRespawnSec;
+			ResetFlags();
+
+			// Infection: choose the initial zero/infected player from connected slots.
+			int infectionSlot = -1;
+			infectionZeroId = "";
+			if (config.Mode == "infection") {
+				var presentSlots = new List<int>();
+				for (int i = 0; i < slots.Length; i++) if (slots[i] != null && slots[i].Connected) presentSlots.Add(i);
+				if (presentSlots.Count > 0) {
+					infectionSlot = presentSlots[rng.Range(0, presentSlots.Count)];
+					infectionZeroId = slots[infectionSlot].Id;
+				}
+			}
 
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer p = slots[i];
 				if (p == null) continue;
 				if (!config.IsWeaponAllowed(p.WeaponId)) p.WeaponId = config.DefaultAllowedWeapon();
 				WeaponSpec w = WeaponCatalog.Get(p.WeaponId);
+				if (config.Mode == "infection") p.Team = (p.Slot == infectionSlot) ? 1 : 0;
+				else p.Team = p.Slot % 2;
 				p.Ready = false; p.Alive = true; p.Health = 100f; p.Armor = 50f;
 				p.Kills = 0; p.Deaths = 0; p.Score = 0; p.ShotsFired = 0; p.ShotsHit = 0;
 				p.Reloading = false; p.ReloadEndAt = 0; p.RespawnAt = 0; p.NextFireAt = 0;
@@ -492,7 +548,10 @@ namespace ShootAR.Net
 				"respawnSec", config.RespawnSec, "friendlyFire", config.FriendlyFire,
 				"snapshotHz", config.SnapshotHz, "allowedWeapons", config.AllowedListObjects(),
 				"serverTime", Math.Round(now, 3), "matchEndsAt", Math.Round(matchEndsAt, 3),
-				"players", plist));
+				"ctfCaptureLimit", CtfCaptureLimit, "infectionZeroId", infectionZeroId,
+				"ctfScores", new List<object> { ctfScores[0], ctfScores[1] },
+				"flags", BuildFlagList(),
+				"players", plist, "ammoBoxes", BuildAmmoBoxList()));
 			BroadcastSnapshot(now);
 			EmitEvent("match_start", Json.Obj("mode", config.Mode, "players", plist.Count, "serverTime", Math.Round(now, 3)));
 		}
@@ -505,6 +564,8 @@ namespace ShootAR.Net
 
 			phase = "lobby";
 			winnerId = ""; winnerTeam = -1; endReason = "";
+			ResetFlags();
+			infectionZeroId = "";
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer p = slots[i];
 				if (p == null) continue;
@@ -564,6 +625,9 @@ namespace ShootAR.Net
 			next.Y = 0f;
 			p.Pos = Hitboxes.ClampToArena(next);
 			p.LastPoseAt = now;
+
+			// Check AR ammo box pickups around the player.
+			CheckAmmoBoxPickup(p, now);
 
 			double yaw = Json.GetDouble(msg.Payload, "yaw", double.NaN);
 			if (!double.IsNaN(yaw) && !double.IsInfinity(yaw)) p.Yaw = Hitboxes.NormalizeAngle((float)yaw);
@@ -627,7 +691,7 @@ namespace ShootAR.Net
 			p.NextFireAt = now + cycle;
 			p.ShotsFired += 1;
 
-			Vec3 origin = Hitboxes.Eye(p.Pos);
+			Vec3 origin = Hitboxes.EyeFor(p.Pos, p.Height);
 			float maxRange = w.EffectiveRange * 3.0f;
 
 			// Targets snapshot at the start of the trigger pull.
@@ -635,8 +699,8 @@ namespace ShootAR.Net
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer q = slots[i];
 				if (q == null || q == p || !q.Alive || !q.Connected) continue;
-				if (config.Mode == "tdm" && !config.FriendlyFire && q.Team == p.Team) continue;
-				targets.Add(new PlayerTarget { PlayerId = q.Id, Pos = q.Pos, YawDeg = q.Yaw });
+				if ((config.Mode == "tdm" || config.Mode == "infection" || config.Mode == "ctf") && !config.FriendlyFire && q.Team == p.Team) continue;
+				targets.Add(new PlayerTarget { PlayerId = q.Id, Pos = q.Pos, YawDeg = q.Yaw, Height = q.Height });
 			}
 
 			var rays = new List<object>();
@@ -733,11 +797,19 @@ namespace ShootAR.Net
 				victim.RespawnAt = now + config.RespawnSec;
 				shooter.Kills += 1;
 				shooter.Score += 100 + (kind == HitboxKind.Head ? 25 : 0);
+				bool converted = false;
+				if (config.Mode == "infection" && victim.Team == 0 && shooter.Team == 1) {
+					// Survivor eliminated by the infected joins the infected after respawn.
+					victim.Team = 1;
+					converted = true;
+				}
+				if (config.Mode == "ctf") DropFlagOf(victim, now);
 				Broadcast(NetProtocol.PlayerEliminated, Json.Obj(
 					"victimId", victim.Id, "victimName", victim.Name,
 					"killerId", shooter.Id, "killerName", shooter.Name,
 					"weaponId", w.Id, "headshot", kind == HitboxKind.Head,
-					"respawnIn", config.RespawnSec, "serverTime", Math.Round(now, 3)));
+					"respawnIn", config.RespawnSec, "team", victim.Team, "converted", converted,
+					"serverTime", Math.Round(now, 3)));
 				EmitEvent("eliminated", Json.Obj(
 					"victimId", victim.Id, "killerId", shooter.Id, "headshot", kind == HitboxKind.Head));
 			}
@@ -767,6 +839,7 @@ namespace ShootAR.Net
 		}
 
 		private bool KillLimitReached() {
+			if (config.Mode == "infection" || config.Mode == "ctf") return false;
 			if (config.Mode == "tdm") {
 				int[] teamKills = { 0, 0 };
 				for (int i = 0; i < slots.Length; i++) {
@@ -791,17 +864,28 @@ namespace ShootAR.Net
 					"playerId", p.Id, "name", p.Name, "slot", p.Slot, "team", p.Team,
 					"weaponId", p.WeaponId, "kills", p.Kills, "deaths", p.Deaths, "score", p.Score));
 			}
-			int[] teamScores = { 0, 0 };
-			foreach (var p in ordered) teamScores[p.Team & 1] += p.Kills;
-
 			winnerId = ""; winnerTeam = -1;
-			if (config.Mode == "tdm") {
-				if (teamScores[0] > teamScores[1]) winnerTeam = 0;
-				else if (teamScores[1] > teamScores[0]) winnerTeam = 1;
+			int[] teamScores = { 0, 0 };
+			if (config.Mode == "ctf") {
+				if (ctfScores[0] > ctfScores[1]) winnerTeam = 0;
+				else if (ctfScores[1] > ctfScores[0]) winnerTeam = 1;
+				teamScores[0] = ctfScores[0]; teamScores[1] = ctfScores[1];
 			}
-			else if (ordered.Count > 0) {
-				winnerId = ordered[0].Id;
-				winnerTeam = ordered[0].Team;
+			else if (config.Mode == "infection") {
+				int survivors = 0, infected = 0;
+				foreach (var p in ordered) { if (p.Team == 0) survivors++; else infected++; }
+				winnerTeam = (survivors == 0 && infected > 0) ? 1 : 0;
+			}
+			else {
+				foreach (var p in ordered) teamScores[p.Team & 1] += p.Kills;
+				if (config.Mode == "tdm") {
+					if (teamScores[0] > teamScores[1]) winnerTeam = 0;
+					else if (teamScores[1] > teamScores[0]) winnerTeam = 1;
+				}
+				else if (ordered.Count > 0) {
+					winnerId = ordered[0].Id;
+					winnerTeam = ordered[0].Team;
+				}
 			}
 
 			var payload = Json.Obj(
@@ -875,9 +959,21 @@ namespace ShootAR.Net
 				if (p.RespawnAt > 0 && now + 1e-6 >= p.RespawnAt) Revive(p, now);
 			}
 
+			// Infection win condition: every survivor has been converted.
+			if (config.Mode == "infection" && CheckInfectionEnd(now)) return;
+
+			// CTF flag pickups / carrier tracking / captures.
+			if (config.Mode == "ctf" && UpdateCtf(now)) return;
+
 			if (now + 1e-6 >= matchEndsAt) {
 				EndMatch("time", now);
 				return;
+			}
+
+			// Respawn random ammo boxes up to MaxAmmoBoxes.
+			if (ammoBoxes.Count < MaxAmmoBoxes && now + 1e-6 >= nextAmmoBoxSpawnAt) {
+				SpawnAmmoBox(now, true);
+				nextAmmoBoxSpawnAt = now + AmmoBoxRespawnSec;
 			}
 
 			if (now + 1e-6 >= nextSnapshotAt) {
@@ -900,13 +996,209 @@ namespace ShootAR.Net
 				"matchTime", Math.Round(now - matchStartedAt, 3),
 				"endsIn", Math.Max(0.0, Math.Round(matchEndsAt - now, 3)),
 				"serverTime", Math.Round(now, 3),
-				"players", list));
+				"ctfScores", new List<object> { ctfScores[0], ctfScores[1] },
+				"flags", BuildFlagList(),
+				"players", list, "ammoBoxes", BuildAmmoBoxList()));
+		}
+
+		private void ResetFlags() {
+			for (int i = 0; i < 2; i++) { flagPos[i] = flagHome[i]; flagCarrier[i] = -1; ctfScores[i] = 0; }
+		}
+
+		private List<object> BuildFlagList() {
+			var list = new List<object>();
+			for (int i = 0; i < 2; i++) {
+				int carrierSlot = flagCarrier[i];
+				string carrierId = "";
+				if (carrierSlot >= 0 && carrierSlot < slots.Length && slots[carrierSlot] != null) carrierId = slots[carrierSlot].Id;
+				list.Add(Json.Obj("team", i, "pos", Arr3(flagPos[i]), "carrierId", carrierId,
+					"atHome", flagCarrier[i] < 0 && Vec3.Distance(flagPos[i], flagHome[i]) < 0.05f));
+			}
+			return list;
+		}
+
+		private ServerPlayer FlagCarrier(int flagTeam) {
+			int s = flagCarrier[flagTeam];
+			return (s >= 0 && s < slots.Length) ? slots[s] : null;
+		}
+
+		private void DropFlagOf(ServerPlayer p, double now) {
+			for (int i = 0; i < 2; i++) {
+				if (flagCarrier[i] >= 0 && flagCarrier[i] == p.Slot) {
+					flagCarrier[i] = -1;
+					flagPos[i] = flagHome[i];
+					Broadcast(NetProtocol.FlagEvent, Json.Obj("kind", "returned", "team", i, "by", p.Id,
+						"pos", Arr3(flagPos[i]), "serverTime", Math.Round(now, 3)));
+				}
+			}
+		}
+
+		private bool UpdateCtf(double now) {
+			// Carry flags along with their carrier.
+			for (int i = 0; i < 2; i++) {
+				ServerPlayer carrier = FlagCarrier(i);
+				if (flagCarrier[i] >= 0) {
+					if (carrier == null || !carrier.Alive || carrier.Team == i) {
+						flagCarrier[i] = -1;
+						flagPos[i] = flagHome[i];
+						Broadcast(NetProtocol.FlagEvent, Json.Obj("kind", "returned", "team", i, "pos", Arr3(flagPos[i]), "serverTime", Math.Round(now, 3)));
+						continue;
+					}
+					flagPos[i] = new Vec3(carrier.Pos.X, 0f, carrier.Pos.Z);
+					// Score when the carrier reaches their own team's base with the enemy flag.
+					if (Vec3.Distance(carrier.Pos, flagHome[carrier.Team & 1]) <= FlagCaptureRadius) {
+						int scorerTeam = carrier.Team & 1;
+						ctfScores[scorerTeam]++;
+						carrier.Score += 250;
+						flagCarrier[i] = -1;
+						flagPos[i] = flagHome[i];
+						Broadcast(NetProtocol.FlagEvent, Json.Obj(
+							"kind", "captured", "team", i, "scorerTeam", scorerTeam, "playerId", carrier.Id, "playerName", carrier.Name,
+							"score", ctfScores[scorerTeam], "pos", Arr3(flagHome[i]), "serverTime", Math.Round(now, 3)));
+						if (ctfScores[scorerTeam] >= CtfCaptureLimit) {
+							EndMatch("captures", now);
+							return true;
+						}
+					}
+					continue;
+				}
+				// Pickup only by an alive enemy standing on the flag at its home base.
+				for (int s = 0; s < slots.Length; s++) {
+					ServerPlayer p = slots[s];
+					if (p == null || !p.Connected || !p.Alive || (p.Team & 1) == i) continue;
+					if (flagCarrier[1 - i] >= 0 && flagCarrier[1 - i] == p.Slot) continue;
+					if (Vec3.Distance(p.Pos, flagPos[i]) <= FlagPickupRadius) {
+						flagCarrier[i] = p.Slot;
+						flagPos[i] = new Vec3(p.Pos.X, 0f, p.Pos.Z);
+						Broadcast(NetProtocol.FlagEvent, Json.Obj(
+							"kind", "picked", "team", i, "playerId", p.Id, "playerName", p.Name,
+							"pos", Arr3(flagPos[i]), "serverTime", Math.Round(now, 3)));
+						break;
+					}
+				}
+			}
+			return false;
+		}
+
+		private bool CheckInfectionEnd(double now) {
+			int survivors = 0, infected = 0;
+			for (int i = 0; i < slots.Length; i++) {
+				ServerPlayer p = slots[i];
+				if (p == null || !p.Connected) continue;
+				if (p.Team == 0) survivors++; else infected++;
+			}
+			if (survivors == 0 && infected > 0) {
+				EndMatch("infection", now);
+				return true;
+			}
+			return false;
+		}
+
+		private string PickSupplyKind() {
+			float r = rng.NextFloat();
+			if (r < 0.45f) return "ammo";
+			if (r < 0.70f) return "shield";
+			if (r < 0.90f) return "medkit";
+			return "uav";
+		}
+
+		private void SpawnAmmoBox(double now, bool broadcast, string forcedKind = null) {
+			float angle = rng.NextFloat() * (float)(Math.PI * 2.0);
+			float dist = 2.5f + rng.NextFloat() * 8.0f;
+			var box = new ServerAmmoBox {
+				Id = "sup_" + (nextAmmoBoxId++),
+				Kind = forcedKind ?? PickSupplyKind(),
+				Pos = new Vec3((float)Math.Sin(angle) * dist, 0f, (float)Math.Cos(angle) * dist)
+			};
+			ammoBoxes.Add(box);
+			if (broadcast) {
+				Broadcast(NetProtocol.AmmoBoxSpawn, Json.Obj("id", box.Id, "kind", box.Kind, "pos", Arr3(box.Pos)));
+			}
+		}
+
+		private void ApplySupplyBox(ServerPlayer p, int index, double now) {
+			ServerAmmoBox box = ammoBoxes[index];
+			ammoBoxes.RemoveAt(index);
+			int added = 0;
+			string kind = box.Kind ?? "ammo";
+			if (kind == "ammo") {
+				WeaponSpec w = WeaponCatalog.Get(p.WeaponId);
+				added = w != null ? Math.Max(6, w.Magazine) : 15;
+				int cap = w != null ? Math.Max(w.MaxReserve * 2, w.Magazine * 4) : 120;
+				p.Reserve = Math.Min(cap, p.Reserve + added);
+				SendAmmo(p);
+			}
+			else if (kind == "shield") {
+				float before = p.Armor;
+				p.Armor = Math.Min(100f, p.Armor + 50f);
+				added = (int)Math.Round(p.Armor - before);
+				if (p.Connected && conns.ContainsKey(p.ConnectionId)) {
+					SendToConn(p.ConnectionId, NetProtocol.HealthUpdate, p.Id, Json.Obj(
+						"health", Round1(p.Health), "armor", Round1(p.Armor), "by", "", "weaponId", "", "killed", false));
+				}
+			}
+			else if (kind == "medkit") {
+				float before = p.Health;
+				p.Health = Math.Min(100f, p.Health + 45f);
+				added = (int)Math.Round(p.Health - before);
+				if (p.Connected && conns.ContainsKey(p.ConnectionId)) {
+					SendToConn(p.ConnectionId, NetProtocol.HealthUpdate, p.Id, Json.Obj(
+						"health", Round1(p.Health), "armor", Round1(p.Armor), "by", "", "weaponId", "", "killed", false));
+				}
+			}
+			else if (kind == "uav") {
+				added = 5; // 5 seconds radar pulse
+			}
+			Broadcast(NetProtocol.AmmoBoxCollected, Json.Obj("id", box.Id, "kind", kind, "playerId", p.Id, "added", added));
+			if (ammoBoxes.Count < MaxAmmoBoxes && nextAmmoBoxSpawnAt < now) {
+				nextAmmoBoxSpawnAt = now + AmmoBoxRespawnSec;
+			}
+		}
+
+		private void OnPickupRequest(ConnState conn, NetMessage msg, double now) {
+			ServerPlayer p = PlayerOf(conn);
+			if (p == null || !p.Alive || phase != "playing") return;
+			string boxId = Json.GetString(msg.Payload, "id", "");
+			float r2 = PickupButtonRadius * PickupButtonRadius;
+			for (int i = ammoBoxes.Count - 1; i >= 0; i--) {
+				ServerAmmoBox box = ammoBoxes[i];
+				if (boxId.Length > 0 && box.Id != boxId) continue;
+				float dx = p.Pos.X - box.Pos.X;
+				float dz = p.Pos.Z - box.Pos.Z;
+				if (dx * dx + dz * dz <= r2) {
+					ApplySupplyBox(p, i, now);
+					return;
+				}
+			}
+		}
+
+		private void CheckAmmoBoxPickup(ServerPlayer p, double now) {
+			if (p == null || !p.Alive || ammoBoxes.Count == 0) return;
+			float r2 = AmmoBoxPickupRadius * AmmoBoxPickupRadius;
+			for (int i = ammoBoxes.Count - 1; i >= 0; i--) {
+				ServerAmmoBox box = ammoBoxes[i];
+				float dx = p.Pos.X - box.Pos.X;
+				float dz = p.Pos.Z - box.Pos.Z;
+				if (dx * dx + dz * dz <= r2) {
+					ApplySupplyBox(p, i, now);
+					break;
+				}
+			}
+		}
+
+		private List<object> BuildAmmoBoxList() {
+			var list = new List<object>();
+			for (int i = 0; i < ammoBoxes.Count; i++) {
+				var b = ammoBoxes[i];
+				list.Add(Json.Obj("id", b.Id, "kind", b.Kind ?? "ammo", "pos", Arr3(b.Pos)));
+			}
+			return list;
 		}
 
 		private Dictionary<string, object> SnapshotPlayer(ServerPlayer p, double now) {
 			return Json.Obj(
 				"id", p.Id, "name", p.Name, "slot", p.Slot, "team", p.Team, "weaponId", p.WeaponId,
-				"alive", p.Alive, "pos", Arr3(p.Pos), "yaw", Round1(p.Yaw), "pitch", Round1(p.Pitch),
+				"alive", p.Alive, "height", Math.Round(p.Height, 2), "pos", Arr3(p.Pos), "yaw", Round1(p.Yaw), "pitch", Round1(p.Pitch),
 				"hp", Round1(p.Health), "armor", Round1(p.Armor), "score", p.Score,
 				"kills", p.Kills, "deaths", p.Deaths,
 				"respawnIn", (!p.Alive && p.RespawnAt > now) ? Round1((float)(p.RespawnAt - now)) : 0f,
@@ -916,7 +1208,7 @@ namespace ShootAR.Net
 		private Dictionary<string, object> PublicPlayer(ServerPlayer p, double now, bool includeAmmo) {
 			var d = Json.Obj(
 				"id", p.Id, "name", p.Name, "slot", p.Slot, "team", p.Team, "weaponId", p.WeaponId,
-				"ready", p.Ready, "connected", p.Connected, "alive", p.Alive,
+				"ready", p.Ready, "connected", p.Connected, "alive", p.Alive, "height", Math.Round(p.Height, 2),
 				"score", p.Score, "kills", p.Kills, "deaths", p.Deaths,
 				"health", Round1(p.Health), "armor", Round1(p.Armor),
 				"pos", Arr3(p.Pos), "yaw", Round1(p.Yaw), "pitch", Round1(p.Pitch));

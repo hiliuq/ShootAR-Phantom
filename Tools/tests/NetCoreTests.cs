@@ -28,6 +28,7 @@ namespace ShootAR.Tests
 			TestCoreLobbyAndAuthority();
 			TestCoreCombatFlow();
 			TestCoreMatchModes();
+			TestCoreSuppliesAndModes();
 			TestDiscoveryCodec();
 			if (!skipSockets) TestLoopbackSockets();
 
@@ -97,27 +98,28 @@ namespace ShootAR.Tests
 			Vec3 toHead = new Vec3(0, 1.62f, 0) - eye;
 			Check(Hitboxes.RaycastPlayer(eye, toHead.Normalized(), feet, 0f, 50f, out hit), "ray hits player");
 			Check(hit.Kind == HitboxKind.Head && Math.Abs(hit.Multiplier - 2f) < 1e-5f, "centre-mass headshot at eye height");
-			Check(Math.Abs(hit.Distance - 4.83f) < 0.01f, "head sphere entry distance");
+			// Head sphere center (0, 1.63, 0) r=0.125; eye at (0, 1.62, 5) aimed at center: entry = sqrt(25+0.0001) - 0.125.
+			Check(Math.Abs(hit.Distance - 4.875f) < 0.01f, "head sphere entry distance (" + hit.Distance.ToString("0.000") + ")");
 
 			Vec3 toTorso = new Vec3(0, 1.15f, 0) - eye;
 			Check(Hitboxes.RaycastPlayer(eye, toTorso.Normalized(), feet, 0f, 50f, out hit) && hit.Kind == HitboxKind.Torso, "torso hit");
 			Check(Math.Abs(hit.Multiplier - 1f) < 1e-5f, "torso multiplier 1.0");
 
-			Vec3 toLegs = new Vec3(0, 0.45f, 0) - eye;
+			Vec3 toLegs = new Vec3(0.10f, 0.45f, 0) - eye;
 			Check(Hitboxes.RaycastPlayer(eye, toLegs.Normalized(), feet, 0f, 50f, out hit) && hit.Kind == HitboxKind.Legs && Math.Abs(hit.Multiplier - 0.70f) < 1e-5f, "legs hit x0.70");
 
-			Vec3 toArm = new Vec3(0.34f, 1.20f, 0) - eye;
+			Vec3 toArm = new Vec3(0.275f, 1.25f, 0) - eye;
 			Check(Hitboxes.RaycastPlayer(eye, toArm.Normalized(), feet, 0f, 50f, out hit) && hit.Kind == HitboxKind.ArmRight && Math.Abs(hit.Multiplier - 0.75f) < 1e-5f, "right arm hit x0.75");
 
 			Check(!Hitboxes.RaycastPlayer(eye, new Vec3(0.8f, 0, -1).Normalized(), feet, 0f, 50f, out hit), "miss to the right");
 			Check(!Hitboxes.RaycastPlayer(eye, new Vec3(0, 0, -1).Normalized(), feet, 0f, 2f, out hit), "max distance respected");
 
 			// Rotated hitbox: player yaw 90 deg (facing +X). Arms now extend along world Z.
-			Vec3 sideEye = new Vec3(0, 1.20f, 5f);
-			Vec3 towardLeftArm = new Vec3(0, 1.20f, 0.34f) - sideEye;
+			Vec3 sideEye = new Vec3(0, 1.25f, 5f);
+			Vec3 towardLeftArm = new Vec3(0, 1.25f, 0.275f) - sideEye;
 			Check(Hitboxes.RaycastPlayer(sideEye, towardLeftArm.Normalized(), feet, 90f, 50f, out hit) && hit.Kind == HitboxKind.ArmLeft,
 				"rotated OBB follows yaw");
-			Vec3 towardMissing = new Vec3(0.34f, 1.20f, 0f) - sideEye;
+			Vec3 towardMissing = new Vec3(0.275f, 1.25f, 0f) - sideEye;
 			Check(!Hitboxes.RaycastPlayer(sideEye, towardMissing.Normalized(), feet, 90f, 50f, out hit),
 				"rotated OBB no longer occupies old arm position");
 
@@ -155,6 +157,47 @@ namespace ShootAR.Tests
 			Vec3 clamped = Hitboxes.ClampToArena(new Vec3(100, 5, 0));
 			Check(Math.Abs(clamped.LengthXZ() - Hitboxes.BoundsRadius) < 1e-3f && clamped.Y == 0f, "arena clamp");
 			Check(Hitboxes.ClampPitch(200f) == 85f && Hitboxes.AngleDelta(170f, -170f) < 20.1f && Hitboxes.AngleDelta(170f, -170f) > 19.9f, "angle helpers");
+
+			// ---- Mandatory body height: strictly 1.40m < h < 2.00m ----
+			Check(!Hitboxes.IsValidHeight(1.40f) && !Hitboxes.IsValidHeight(2.00f) &&
+				!Hitboxes.IsValidHeight(0f) && !Hitboxes.IsValidHeight(float.NaN) && !Hitboxes.IsValidHeight(float.PositiveInfinity),
+				"height strict bounds reject 1.40 / 2.00 / invalid");
+			Check(Hitboxes.IsValidHeight(1.41f) && Hitboxes.IsValidHeight(1.75f) && Hitboxes.IsValidHeight(1.99f),
+				"height accepts 1.41 / 1.75 / 1.99");
+			Check(Math.Abs(Hitboxes.ScaleForHeight(1.75f) - 1f) < 1e-5f && Math.Abs(Hitboxes.EyeHeightFor(1.75f) - 1.62f) < 1e-4f,
+				"base height 1.75 scale 1 eye 1.62");
+			Check(Hitboxes.Defs.Length == 10, "10-part hitbox (head, neck, chest, waist, 2 upper arms, 2 forearms, 2 legs)");
+
+			float[] heights = { 1.41f, 1.75f, 1.99f };
+			bool allScaledHeadHits = true, allNoHitAboveSmall = true;
+			foreach (float h in heights) {
+				float sc = Hitboxes.ScaleForHeight(h);
+				Vec3 eyeH = new Vec3(0f, Hitboxes.EyeHeightFor(h), 5f);
+				Vec3 headCenter = new Vec3(0f, 1.63f * sc, 0f);
+				Vec3 dh = headCenter - eyeH;
+				PlayerHit hh;
+				bool ok = Hitboxes.RaycastPlayer(eyeH, dh.Normalized(), feet, 0f, 50f, out hh, h);
+				float expected = 5f - 0.125f * sc;
+				if (!ok || hh.Kind != HitboxKind.Head || Math.Abs(hh.Distance - expected) > 0.02f) allScaledHeadHits = false;
+				if (Math.Abs(Hitboxes.EyeFor(new Vec3(0, 0.5f, 0), h).Y - (0.5f + Hitboxes.EyeHeightFor(h))) > 1e-4f) allScaledHeadHits = false;
+			}
+			Check(allScaledHeadHits, "10-part hitbox scales with height (1.41 / 1.75 / 1.99)");
+
+			// A horizontal ray at 1.80m hits the 1.99m target's head but flies over the 1.41m body.
+			PlayerHit smallHit, tallHit;
+			Vec3 highEye = new Vec3(0f, 1.80f, 5f);
+			Check(!Hitboxes.RaycastPlayer(highEye, new Vec3(0, 0, -1), feet, 0f, 50f, out smallHit, 1.41f), "1.41m target shorter (ray at 1.80m misses)");
+			Check(Hitboxes.RaycastPlayer(highEye, new Vec3(0, 0, -1), feet, 0f, 50f, out tallHit, 1.99f) && tallHit.Kind == HitboxKind.Head, "1.99m target taller (ray at 1.80m hits head)");
+
+			// Target raycast carries per-target height.
+			var hTargets = new List<PlayerTarget> {
+				new PlayerTarget { PlayerId = "small", Pos = new Vec3(0, 0, 0), YawDeg = 0f, Height = 1.41f },
+				new PlayerTarget { PlayerId = "tall", Pos = new Vec3(3, 0, 0), YawDeg = 0f, Height = 1.99f }
+			};
+			TargetHit hth;
+			Check(!Hitboxes.RaycastTargets(highEye, new Vec3(0, 0, -1), hTargets, 50f, "x", out hth), "height-aware target ray misses short target");
+			Check(Hitboxes.RaycastTargets(new Vec3(3, 1.85f, 5f), new Vec3(0, 0, -1), hTargets, 50f, "x", out hth) && hth.PlayerId == "tall",
+				"height-aware target ray hits tall target");
 		}
 
 		// ==================================================================
@@ -208,7 +251,7 @@ namespace ShootAR.Tests
 		}
 
 		private static int Join(Sim sim, int conn, string name, string room = "TEST", Dictionary<string, object> extra = null, string weapon = null) {
-			var d = new Dictionary<string, object> { { "roomCode", room }, { "name", name } };
+			var d = new Dictionary<string, object> { { "roomCode", room }, { "name", name }, { "height", 1.75f } };
 			if (weapon != null) d["weaponId"] = weapon;
 			if (extra != null) foreach (var kv in extra) d[kv.Key] = kv.Value;
 			sim.Send(conn, NetProtocol.JoinRoom, d);
@@ -632,6 +675,365 @@ namespace ShootAR.Tests
 		}
 
 		// ------------------------------------------------------------------
+		// Supply boxes, infection, CTF
+		// ------------------------------------------------------------------
+		private static float NumF(object o) {
+			return (float)Convert.ToDouble(o, System.Globalization.CultureInfo.InvariantCulture);
+		}
+
+		private static Vec3 ReadPos(Dictionary<string, object> d, string key) {
+			var a = Json.AsList(d[key]);
+			return new Vec3(NumF(a[0]), NumF(a[1]), NumF(a[2]));
+		}
+
+		private static Vec3 TowardCenter(Vec3 box, float dist) {
+			float r = (float)Math.Sqrt(box.X * box.X + box.Z * box.Z);
+			if (r < 1e-3f) return new Vec3(box.X + dist, 0f, box.Z);
+			float k = 1f - dist / r;
+			return new Vec3(box.X * k, 0f, box.Z * k);
+		}
+
+		private static Sim StartKeep(int players, ServerConfig cfg, string[] weapons = null) {
+			var sim = new Sim(cfg);
+			for (int i = 1; i <= players; i++) {
+				sim.Connect(i);
+				Join(sim, i, "P" + i, cfg.RoomCode, i == 1 ? HostCfg() : null, weapons != null ? weapons[i - 1] : null);
+			}
+			sim.Send(1, NetProtocol.MatchStart, Json.Obj("force", true));
+			return sim;
+		}
+
+		private static void KeepAlive(Sim sim) {
+			// Simulated time jumps quickly; keep both clients inside the 12s idle timeout.
+			sim.Send(1, NetProtocol.Ping, Json.Obj("t", 1));
+			sim.Send(2, NetProtocol.Ping, Json.Obj("t", 2));
+		}
+
+		private static Vec3 MovePlayer(Sim sim, int conn, Vec3 from, Vec3 to) {
+			Vec3 cur = new Vec3(from.X, 0f, from.Z);
+			Vec3 target = new Vec3(to.X, 0f, to.Z);
+			int guard = 0;
+			while (Vec3.Distance(cur, target) > 1e-4f && guard++ < 40) {
+				Vec3 d = target - cur;
+				float dist = d.Length();
+				float f = dist <= 7.0f ? 1f : 7.0f / dist;
+				Vec3 next = dist <= 7.0f ? target : new Vec3(cur.X + d.X * f, 0f, cur.Z + d.Z * f);
+				next.Y = 0f;
+				sim.Now += 1.0;
+				KeepAlive(sim);
+				sim.Send(conn, NetProtocol.PlayerPose, Json.Obj("pos", new List<object> { next.X, 0f, next.Z }, "yaw", 0, "pitch", 0));
+				cur = next;
+			}
+			return cur;
+		}
+
+		private static Vec3 PlayerPosIn(NetMessage listMsg, string id) {
+			foreach (var po in Json.AsList(listMsg.Payload["players"])) {
+				var pd = Json.AsDict(po);
+				if (Json.GetString(pd, "id") == id) return ReadPos(pd, "pos");
+			}
+			return Vec3.Zero;
+		}
+
+		private static Dictionary<string, object> FindByKey(NetMessage msg, string listKey, string key, object value) {
+			if (msg == null) return null;
+			foreach (var o in Json.AsList(msg.Payload[listKey])) {
+				var d = Json.AsDict(o);
+				if (key == "team" ? Json.GetInt(d, "team", -1) == Convert.ToInt32(value) : Json.GetString(d, key) == (string)value) return d;
+			}
+			return null;
+		}
+
+		private static List<Dictionary<string, object>> FlagEventsOn(Sim sim, int conn) {
+			var list = new List<Dictionary<string, object>>();
+			foreach (var o in sim.Out) {
+				if (o.ConnId == conn && o.Message.Type == NetProtocol.FlagEvent) list.Add(o.Message.Payload);
+			}
+			return list;
+		}
+
+		private static void TestCoreSuppliesAndModes() {
+			Section("Core: supply pickups, infection, CTF");
+
+			// ================= Supply boxes =================
+			var sup = StartKeep(2, TestConfig(), new[] { "standard_pistol", "standard_pistol" });
+			var ms = sup.Last(1, NetProtocol.MatchStart);
+			var boxes = Json.AsList(ms.Payload["ammoBoxes"]);
+			Check(boxes.Count == LanServerCore.MaxAmmoBoxes, "5 supply boxes at match start");
+			var kinds = new List<string>();
+			var boxPos = new List<Vec3>();
+			var boxIds = new List<string>();
+			foreach (var bo in boxes) {
+				var bd = Json.AsDict(bo);
+				kinds.Add(Json.GetString(bd, "kind"));
+				boxPos.Add(ReadPos(bd, "pos"));
+				boxIds.Add(Json.GetString(bd, "id"));
+			}
+			Check(kinds.Contains("ammo") && kinds.Contains("shield") && kinds.Contains("medkit") && kinds.Contains("uav"),
+				"initial supplies cover ammo/shield/medkit/uav");
+			Check(LanServerCore.AmmoBoxPickupRadius > 1.5f && LanServerCore.AmmoBoxPickupRadius < 1.7f &&
+				LanServerCore.PickupButtonRadius > 3.4f && LanServerCore.PickupButtonRadius < 3.6f,
+				"auto radius 1.6m, button radius 3.5m");
+
+			Vec3 p1pos = new Vec3(0f, 0f, 9f);
+			Vec3 p2pos = Hitboxes.SpawnPosition(1, out _);
+			// p1 wounds p2 once at spawn (torso): 24 raw -> armor -12, hp -12.
+			Vec3 p1eye = new Vec3(p1pos.X, Hitboxes.EyeHeightFor(1.75f), p1pos.Z);
+			Vec3 dmgDir = DirTo(p1eye, p2pos, 1.25f);
+			sup.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dmgDir.X, dmgDir.Y, dmgDir.Z }));
+			var dmgHit = Json.AsList(sup.Last(1, NetProtocol.ShotResult).Payload["hits"]);
+			Check(dmgHit.Count == 1 && Json.GetString(Json.AsDict(dmgHit[0]), "playerId") == "p2", "p1 wounds p2 at spawn");
+			var wound = sup.Last(2, NetProtocol.HealthUpdate);
+			Check(wound != null && Math.Abs(Json.GetDouble(wound.Payload, "health") - 88.0) < 0.2 && Math.Abs(Json.GetDouble(wound.Payload, "armor") - 38.0) < 0.2,
+				"p2 health 88 armor 38 after torso hit");
+
+			// From spawn p2 is far from every box: button pickup is rejected.
+			sup.Clear();
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[0]));
+			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == null, "pickup request beyond 3.5m rejected");
+
+			// Stand 3.8m from the ammo box: outside button radius.
+			Vec3 spot38 = TowardCenter(boxPos[0], 3.8f);
+			Vec3 cur = MovePlayer(sup, 2, p2pos, spot38);
+			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == null, "no auto pickup at 3.8m");
+			sup.Clear();
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[0]));
+			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == null, "pickup request at 3.8m rejected (outside 3.5m)");
+
+			// Step to 3.0m from the ammo box: inside button radius but outside 1.6m auto radius.
+			Vec3 spot30 = TowardCenter(boxPos[0], 3.0f);
+			cur = MovePlayer(sup, 2, cur, spot30);
+			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == null, "no auto pickup at 3.0m (outside 1.6m auto radius)");
+			sup.Clear();
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[0]));
+			var col0 = sup.Last(2, NetProtocol.AmmoBoxCollected);
+			Check(col0 != null && Json.GetString(col0.Payload, "kind") == "ammo" && Json.GetString(col0.Payload, "id") == boxIds[0],
+				"button pickup at 3.0m collects ammo box");
+			var au0 = sup.Last(2, NetProtocol.AmmoUpdate);
+			Check(au0 != null && Json.GetInt(au0.Payload, "reserve") == 60, "ammo box adds 12 reserve (48 -> 60)");
+
+			// Stand 3.0m from shield box (inside button, outside auto), then collect it: +50 armor (38 -> 88).
+			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[1], 3.0f));
+			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == col0, "no auto pickup at 3.0m from shield box");
+			sup.Clear();
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[1]));
+			var col1 = sup.Last(2, NetProtocol.AmmoBoxCollected);
+			Check(col1 != null && Json.GetString(col1.Payload, "kind") == "shield", "shield box collected by button at 3.0m");
+			var hu1 = sup.Last(2, NetProtocol.HealthUpdate);
+			Check(hu1 != null && Math.Abs(Json.GetDouble(hu1.Payload, "armor") - 88.0) < 0.2, "shield box restores +50 armor (38 -> 88)");
+
+			// Walk inside the 1.6m auto radius of the medkit box -> auto pickup heals +45 (88 -> 100).
+			sup.Clear();
+			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[2], 1.48f));
+			var col2 = sup.Last(2, NetProtocol.AmmoBoxCollected);
+			Check(col2 != null && Json.GetString(col2.Payload, "kind") == "medkit", "medkit auto-picked inside 1.6m");
+			var hu2 = sup.Last(2, NetProtocol.HealthUpdate);
+			Check(hu2 != null && Math.Abs(Json.GetDouble(hu2.Payload, "health") - 100.0) < 0.2, "medkit heals +45 capped at 100");
+
+			// Walk inside the auto radius of the UAV box -> radar pulse.
+			sup.Clear();
+			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[3], 1.46f));
+			var col3 = sup.Last(2, NetProtocol.AmmoBoxCollected);
+			Check(col3 != null && Json.GetString(col3.Payload, "kind") == "uav" && Json.GetInt(col3.Payload, "added") == 5,
+				"uav box auto-picked and grants 5s radar pulse");
+
+			// Remaining box (far, 4.4m): button pickup rejected.
+			sup.Clear();
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[4]));
+			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == null, "far pickup request rejected");
+
+			// Respawn timer: one new supply box spawns after AmmoBoxRespawnSec (10s).
+			sup.Now += 10.5;
+			KeepAlive(sup);
+			sup.Clear();
+			sup.Tick();
+			var spawnBox = sup.Last(2, NetProtocol.AmmoBoxSpawn);
+			Check(spawnBox != null && Json.GetString(spawnBox.Payload, "id") == "sup_6", "new supply box respawns after 10s");
+
+			// ================= Infection =================
+			var ic = TestConfig(); ic.Mode = "infection"; ic.FriendlyFire = false; ic.KillLimit = 1;
+			var inf = StartKeep(2, ic, new[] { "bolt_sniper", "bolt_sniper" });
+			var ims = inf.Last(2, NetProtocol.MatchStart);
+			string zeroId = Json.GetString(ims.Payload, "infectionZeroId", "");
+			Check(zeroId == "p1" || zeroId == "p2", "infection picks one initial infected (" + zeroId + ")");
+			int zeroTeam = 0, otherTeam = 1;
+			string otherId = zeroId == "p1" ? "p2" : "p1";
+			foreach (var po in Json.AsList(ims.Payload["players"])) {
+				var pd = Json.AsDict(po);
+				if (Json.GetString(pd, "id") == zeroId) zeroTeam = Json.GetInt(pd, "team", -1);
+				if (Json.GetString(pd, "id") == otherId) otherTeam = Json.GetInt(pd, "team", -1);
+			}
+			Check(zeroTeam == 1 && otherTeam == 0, "infected is team 1, survivor is team 0");
+			int infConn = zeroId == "p1" ? 1 : 2, survConn = infConn == 1 ? 2 : 1;
+			int infSlot = infConn - 1;
+			Vec3 survPos = PlayerPosIn(ims, otherId);
+
+			// Survivor headshots the infected: dies but is NOT converted (stays team 1).
+			Vec3 infPos0 = PlayerPosIn(ims, zeroId);
+			Vec3 sEye = new Vec3(survPos.X, Hitboxes.EyeHeightFor(1.75f), survPos.Z);
+			Vec3 sDir = DirTo(sEye, infPos0, 1.63f);
+			inf.Send(survConn, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { sDir.X, sDir.Y, sDir.Z }));
+			var sRes = inf.Last(survConn, NetProtocol.ShotResult);
+			var sHits = Json.AsList(sRes.Payload["hits"]);
+			Check(sHits.Count == 1 && Json.GetBool(Json.AsDict(sHits[0]), "killed"), "survivor headshot kills infected");
+			var elim1 = inf.Last(1, NetProtocol.PlayerEliminated);
+			Check(elim1 != null && Json.GetString(elim1.Payload, "victimId") == zeroId && !Json.GetBool(elim1.Payload, "converted") &&
+				Json.GetInt(elim1.Payload, "team") == 1, "infected victim is not converted (team stays 1)");
+
+			// Infected respawns still on team 1 after RespawnSec.
+			inf.Now += 2.1;
+			inf.Clear();
+			inf.Tick();
+			Check(inf.Has(1, NetProtocol.PlayerRespawned) && Json.GetString(inf.Last(1, NetProtocol.PlayerRespawned).Payload, "playerId") == zeroId,
+				"infected respawns after delay");
+
+			// Infected now headshots the survivor: converted to team 1.
+			Vec3 infSpawn = Hitboxes.SpawnPosition(infSlot, out _);
+			Vec3 iEye = new Vec3(infSpawn.X, Hitboxes.EyeHeightFor(1.75f), infSpawn.Z);
+			Vec3 iDir = DirTo(iEye, survPos, 1.63f);
+			inf.Clear();
+			inf.Send(infConn, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { iDir.X, iDir.Y, iDir.Z }));
+			var iRes = inf.Last(infConn, NetProtocol.ShotResult);
+			var iHits = Json.AsList(iRes.Payload["hits"]);
+			Check(iHits.Count == 1 && Json.GetBool(Json.AsDict(iHits[0]), "killed"), "infected headshot kills survivor");
+			var elim2 = inf.Last(1, NetProtocol.PlayerEliminated);
+			Check(elim2 != null && Json.GetString(elim2.Payload, "victimId") == otherId && Json.GetBool(elim2.Payload, "converted") &&
+				Json.GetInt(elim2.Payload, "team") == 1, "survivor hit by infected converts to team 1");
+
+			// Next tick sees zero survivors -> infection match end, team 1 wins.
+			inf.Tick();
+			var iEnd = inf.Last(1, NetProtocol.MatchEnd);
+			Check(inf.Core.Phase == "ended" && iEnd != null && Json.GetString(iEnd.Payload, "reason") == "infection" &&
+				Json.GetInt(iEnd.Payload, "winnerTeam", -1) == 1 && Json.GetString(iEnd.Payload, "mode") == "infection",
+				"infection ends when all survivors converted");
+
+			// ================= CTF =================
+			var cc = TestConfig(); cc.Mode = "ctf"; cc.FriendlyFire = false; cc.TimeLimitSec = 300f;
+			var ctf = StartKeep(2, cc, new[] { "bolt_sniper", "standard_pistol" });
+			var cms = ctf.Last(1, NetProtocol.MatchStart);
+			Check(Json.GetInt(cms.Payload, "ctfCaptureLimit", 0) == LanServerCore.CtfCaptureLimit, "CTF capture limit 3 in MATCH_START");
+			var f0 = FindByKey(cms, "flags", "team", 0);
+			var f1 = FindByKey(cms, "flags", "team", 1);
+			Check(f0 != null && Json.GetBool(f0, "atHome") && Math.Abs(ReadPos(f0, "pos").Z - 11f) < 0.01f, "team 0 flag home at z=+11");
+			Check(f1 != null && Json.GetBool(f1, "atHome") && Math.Abs(ReadPos(f1, "pos").Z + 11f) < 0.01f, "team 1 flag home at z=-11");
+
+			// Own flag cannot be picked up by its own team: p1 (team 0) walks onto team 0 flag.
+			ctf.Clear();
+			Vec3 p1c = MovePlayer(ctf, 1, new Vec3(0f, 0f, 9f), new Vec3(0f, 0f, 10.2f));
+			ctf.Tick();
+			Check(FlagEventsOn(ctf, 1).Count == 0, "team 0 cannot pick its own flag");
+
+			// p2 (team 1) stops 1.7m from team 0 flag: outside 1.35m pickup radius.
+			Vec3 p2c = MovePlayer(ctf, 2, Hitboxes.SpawnPosition(1, out _), new Vec3(0f, 0f, 9.3f));
+			ctf.Clear();
+			ctf.Tick();
+			Check(FlagEventsOn(ctf, 1).Count == 0, "no flag pickup at 1.7m (outside 1.35m radius)");
+
+			// Step closer (0.5m) -> picked.
+			p2c = MovePlayer(ctf, 2, p2c, new Vec3(0f, 0f, 10.5f));
+			ctf.Clear();
+			ctf.Tick();
+			var pick1 = FlagEventsOn(ctf, 1).Find(delegate(Dictionary<string, object> e) { return Json.GetString(e, "kind") == "picked"; });
+			Check(pick1 != null && Json.GetInt(pick1, "team", -1) == 0 && Json.GetString(pick1, "playerId") == "p2", "enemy picks team 0 flag inside 1.35m");
+
+			// Carry: flag follows the carrier.
+			p2c = MovePlayer(ctf, 2, p2c, new Vec3(2f, 0f, 4f));
+			ctf.Clear();
+			ctf.Tick();
+			var snapCarry = ctf.Last(1, NetProtocol.PlayerSnapshot);
+			var carried = FindByKey(snapCarry, "flags", "team", 0);
+			Check(carried != null && Json.GetString(carried, "carrierId") == "p2" && !Json.GetBool(carried, "atHome") &&
+				Vec3.Distance(ReadPos(carried, "pos"), new Vec3(2f, 0f, 4f)) < 0.01f, "carried flag follows carrier position");
+			var ctf0s = Json.AsList(snapCarry.Payload["ctfScores"]);
+			Check(Json.GetInt(Json.Obj("a", ctf0s[0]), "a") == 0 && Json.GetInt(Json.Obj("a", ctf0s[1]), "a") == 0, "ctfScores start 0-0");
+
+			// Carrier killed -> flag drops back home, score untouched.
+			Vec3 p1Eye = new Vec3(p1c.X, Hitboxes.EyeHeightFor(1.75f), p1c.Z);
+			Vec3 killDir = DirTo(p1Eye, new Vec3(2f, 0f, 4f), 1.63f);
+			ctf.Clear();
+			ctf.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { killDir.X, killDir.Y, killDir.Z }));
+			var carKill = ctf.Last(1, NetProtocol.ShotResult);
+			var ckHits = Json.AsList(carKill.Payload["hits"]);
+			Check(ckHits.Count == 1 && Json.GetBool(Json.AsDict(ckHits[0]), "killed") && Json.GetString(Json.AsDict(ckHits[0]), "playerId") == "p2",
+				"p1 kills CTF flag carrier");
+			var dropEv = FlagEventsOn(ctf, 1).Find(delegate(Dictionary<string, object> e) { return Json.GetString(e, "kind") == "returned"; });
+			Check(dropEv != null && Json.GetInt(dropEv, "team", -1) == 0 && Math.Abs(ReadPos(dropEv, "pos").Z - 11f) < 0.01f,
+				"dropped flag returns home on carrier death");
+			ctf.Now += 0.2;
+			ctf.Tick();
+			var snapAfterDrop = ctf.Last(1, NetProtocol.PlayerSnapshot);
+			var dropped = FindByKey(snapAfterDrop, "flags", "team", 0);
+			Check(dropped != null && Json.GetBool(dropped, "atHome") && Json.GetString(dropped, "carrierId") == "", "flag home & free after drop");
+
+			// Carrier respawns on team 1.
+			ctf.Now += 2.1;
+			ctf.Clear();
+			ctf.Tick();
+			Check(ctf.Has(1, NetProtocol.PlayerRespawned) && Json.GetString(ctf.Last(1, NetProtocol.PlayerRespawned).Payload, "playerId") == "p2",
+				"CTF carrier respawns");
+			p2c = Hitboxes.SpawnPosition(1, out _);
+
+			// Three captures for team 1: pickup, carry to own base, capture inside 1.7m.
+			bool capOk = true, radiusOk = true, scoreOk = true;
+			for (int cap = 0; cap < LanServerCore.CtfCaptureLimit && ctf.Core.Phase == "playing"; cap++) {
+				// Pickup team 0 flag at z=+11 (stand at z=+10.2).
+				p2c = MovePlayer(ctf, 2, p2c, new Vec3(0f, 0f, 10.2f));
+				ctf.Clear();
+				ctf.Tick();
+				if (FlagEventsOn(ctf, 1).Find(delegate(Dictionary<string, object> e) { return Json.GetString(e, "kind") == "picked" && Json.GetInt(e, "team", -1) == 0; }) == null) capOk = false;
+
+				// Run to 1.8m from team 1 base (0,-11): outside 1.7m capture radius.
+				p2c = MovePlayer(ctf, 2, p2c, new Vec3(0f, 0f, -9.2f));
+				ctf.Clear();
+				ctf.Tick();
+				if (FlagEventsOn(ctf, 1).Find(delegate(Dictionary<string, object> e) { return Json.GetString(e, "kind") == "captured"; }) != null) radiusOk = false;
+				var s1 = ctf.Last(1, NetProtocol.PlayerSnapshot);
+				if (s1 != null) {
+					var sc = Json.AsList(s1.Payload["ctfScores"]);
+					if (Json.GetInt(Json.Obj("a", sc[1]), "a") != cap) scoreOk = false;
+				} else radiusOk = false;
+
+				// Step inside 1.7m radius (z=-10.4) -> capture.
+				p2c = MovePlayer(ctf, 2, p2c, new Vec3(0f, 0f, -10.4f));
+				ctf.Clear();
+				ctf.Tick();
+				var capEv = FlagEventsOn(ctf, 1).Find(delegate(Dictionary<string, object> e) {
+					return Json.GetString(e, "kind") == "captured" && Json.GetInt(e, "scorerTeam", -1) == 1;
+				});
+				if (capEv == null || Json.GetInt(capEv, "score", -1) != cap + 1) capOk = false;
+				if (cap + 1 < LanServerCore.CtfCaptureLimit) {
+					var s2 = ctf.Last(1, NetProtocol.PlayerSnapshot);
+					if (s2 == null) scoreOk = false;
+					else {
+						var sc2 = Json.AsList(s2.Payload["ctfScores"]);
+						if (Json.GetInt(Json.Obj("a", sc2[1]), "a") != cap + 1) scoreOk = false;
+					}
+				}
+			}
+			Check(capOk, "CTF pickups and 3 captures recorded");
+			Check(radiusOk, "no capture at 1.8m (outside 1.7m capture radius)");
+			Check(scoreOk, "ctfScores increment with each capture");
+			var ctfEnd = ctf.Last(1, NetProtocol.MatchEnd);
+			Check(ctf.Core.Phase == "ended" && ctfEnd != null && Json.GetString(ctfEnd.Payload, "reason") == "captures" &&
+				Json.GetString(ctfEnd.Payload, "mode") == "ctf" && Json.GetInt(ctfEnd.Payload, "winnerTeam", -1) == 1,
+				"CTF ends after 3 captures, team 1 wins");
+			bool ctfScoresEnd = false, p2Score750 = false;
+			if (ctfEnd != null) {
+				var ts = Json.AsList(ctfEnd.Payload["teamScores"]);
+				ctfScoresEnd = Json.GetInt(Json.Obj("a", ts[0]), "a") == 0 && Json.GetInt(Json.Obj("a", ts[1]), "a") == 3;
+				var standingsRaw = ctfEnd.Payload["standings"] as System.Collections.IEnumerable;
+				if (standingsRaw != null) {
+					foreach (var so in standingsRaw) {
+						var sd = Json.AsDict(so);
+						if (Json.GetString(sd, "playerId") == "p2" && Json.GetInt(sd, "score") == 750) p2Score750 = true;
+					}
+				}
+			}
+			Check(ctfScoresEnd, "CTF final teamScores 0-3");
+			Check(p2Score750, "capturer earns 250 x 3 = 750 score");
+		}
+
+		// ------------------------------------------------------------------
 		private static void TestDiscoveryCodec() {
 			Section("Discovery beacon codec");
 			var b = new RoomBeacon { RoomCode = "AB12", RoomName = "Phantom", HostName = "Phone", Mode = "tdm", Phase = "lobby", Port = 47801, Players = 2, MaxPlayers = 8, KillLimit = 10, TimeLimitSec = 180f, SnapshotHz = 8, Dedicated = true };
@@ -682,7 +1084,7 @@ namespace ShootAR.Tests
 			LanClientSession session = new LanClientSession();
 			bot.S = session;
 			if (!session.Connect("127.0.0.1", port, 3000, hostToken, out error)) return false;
-			var join = Json.Obj("roomCode", host.RoomCode, "name", name, "weaponId", weapon);
+			var join = Json.Obj("roomCode", host.RoomCode, "name", name, "weaponId", weapon, "height", 1.75f);
 			if (!string.IsNullOrEmpty(token)) join["token"] = token;
 			session.Send(NetProtocol.JoinRoom, join);
 			Bot b = bot;

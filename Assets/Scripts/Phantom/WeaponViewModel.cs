@@ -113,6 +113,111 @@ namespace ShootAR.Phantom
 			return go;
 		}
 
+		/// <summary>
+		/// Unity imports .obj files as model prefabs whose main asset is a GameObject,
+		/// so Resources.Load&lt;Mesh&gt; can return null on some editor/importer versions.
+		/// Fall back to the mesh inside the imported prefab, then to sub-asset meshes.
+		/// </summary>
+		private static Mesh LoadImportedMesh(string resource) {
+			Mesh mesh = Resources.Load<Mesh>(resource);
+			if (mesh != null) return mesh;
+			GameObject prefab = Resources.Load<GameObject>(resource);
+			if (prefab != null) {
+				MeshFilter[] filters = prefab.GetComponentsInChildren<MeshFilter>(true);
+				for (int i = 0; i < filters.Length; i++) {
+					if (filters[i] != null && filters[i].sharedMesh != null) return filters[i].sharedMesh;
+				}
+			}
+			Mesh[] all = Resources.LoadAll<Mesh>(resource);
+			if (all != null && all.Length > 0) return all[0];
+			return null;
+		}
+
+		private bool TryBuildImportedModel(WeaponSpec spec, Color body, Color accent) {
+			if (spec == null || string.IsNullOrEmpty(spec.Id)) return false;
+			Mesh mesh = LoadImportedMesh("Models/Weapons/" + spec.Id);
+			if (mesh == null) return false;
+
+			var modelGo = new GameObject("ImportedWeaponMesh");
+			modelGo.transform.SetParent(pivot, false);
+			var mf = modelGo.AddComponent<MeshFilter>();
+			mf.sharedMesh = mesh;
+			var mr = modelGo.AddComponent<MeshRenderer>();
+			Texture2D tex = Resources.Load<Texture2D>("Textures/Weapons/" + spec.Id);
+			Shader texShader = tex != null ? Shader.Find("Unlit/Texture") : null;
+			Material mat = new Material(texShader != null ? texShader : PhantomMaterials.Unlit);
+			if (tex != null && mat.HasProperty("_MainTex")) mat.mainTexture = tex;
+			if (mat.HasProperty("_Color")) mat.color = tex != null ? Color.white : body;
+			mr.material = mat;
+			mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			mr.receiveShadows = false;
+
+			// Normalize bounds so every imported .obj fits consistently in first-person view.
+			Bounds b = mesh.bounds;
+			Vector3 localPos = Vector3.zero, localEuler = Vector3.zero, localScale = Vector3.one;
+			float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+			if (maxDim > 1e-4f) {
+				float targetLen = 0.62f;
+				if (Archetype.StartsWith("pistol") || Archetype == "revolver") targetLen = 0.36f;
+				else if (Archetype.StartsWith("smg")) targetLen = 0.48f;
+				else if (Archetype.StartsWith("sniper")) targetLen = 0.85f;
+				float s = targetLen / maxDim;
+				localScale = Vector3.one * s;
+				// If the weapon's longest axis is X rather than Z, rotate to point forward along +Z.
+				if (b.size.x > b.size.z * 1.2f) localEuler = new Vector3(0f, -90f, 0f);
+				Quaternion rot = Quaternion.Euler(localEuler);
+				localPos = rot * (-b.center * s);
+				modelGo.transform.localScale = localScale;
+				modelGo.transform.localPosition = localPos;
+				modelGo.transform.localRotation = rot;
+			}
+
+			// Derive the true muzzle from the imported mesh bounds (front-most point along +Z).
+			var muzzle = new GameObject("MuzzlePoint").transform;
+			muzzle.SetParent(pivot, false);
+			Matrix4x4 trs = Matrix4x4.TRS(localPos, Quaternion.Euler(localEuler), localScale);
+			Bounds lb = new Bounds(trs.MultiplyPoint3x4(b.center), Vector3.zero);
+			for (int i = 0; i < 8; i++) {
+				Vector3 corner = b.center + Vector3.Scale(b.extents, new Vector3(
+					(i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+				lb.Encapsulate(trs.MultiplyPoint3x4(corner));
+			}
+			muzzle.localPosition = new Vector3(lb.center.x, lb.center.y + 0.01f, lb.max.z);
+			muzzle.localRotation = Quaternion.identity;
+			MuzzlePoint = muzzle;
+			var flash = Part(muzzle, PrimitiveType.Sphere, "MuzzleFlash", Vector3.zero, Vector3.zero, Vector3.zero, PhantomMaterials.MuzzleColorFor(spec.MuzzleStyle));
+			muzzleRenderer = flash.GetComponent<Renderer>();
+			muzzleRenderer.enabled = false;
+			return true;
+		}
+
+		/// <summary>Attach first-person character rig (arms, sleeves, gloves) from imported mesh assets.</summary>
+		private void BuildCharacterRig() {
+			AttachCharacterMesh("Models/Character/sleeves", "Sleeves", new Vector3(0.14f, -0.31f, -0.25f), new Vector3(14f, -6f, -8f), 0.34f, PhantomTheme.Hex("383D49"));
+			AttachCharacterMesh("Models/Character/arms", "Arms", new Vector3(0.08f, -0.27f, -0.19f), new Vector3(18f, -4f, 0f), 0.44f, PhantomTheme.Hex("B98C6A"));
+			AttachCharacterMesh("Models/Character/gloves", "Gloves", new Vector3(0.015f, -0.155f, -0.05f), new Vector3(10f, 0f, 0f), 0.17f, PhantomTheme.Hex("1A1B20"));
+		}
+
+		private void AttachCharacterMesh(string resource, string name, Vector3 localPos, Vector3 localEuler, float targetSize, Color fallbackColor) {
+			if (pivot == null) return;
+			Mesh mesh = LoadImportedMesh(resource);
+			if (mesh == null) return;
+			var go = new GameObject(name + "Mesh");
+			go.transform.SetParent(pivot, false);
+			var mf = go.AddComponent<MeshFilter>();
+			mf.sharedMesh = mesh;
+			var mr = go.AddComponent<MeshRenderer>();
+			mr.material = PhantomMaterials.Get(fallbackColor);
+			mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			mr.receiveShadows = false;
+			Bounds b = mesh.bounds;
+			float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+			float s = maxDim > 1e-4f ? targetSize / maxDim : 1f;
+			go.transform.localScale = Vector3.one * s;
+			go.transform.localEulerAngles = localEuler;
+			go.transform.localPosition = localPos + Quaternion.Euler(localEuler) * (-b.center * s);
+		}
+
 		private void Build(WeaponSpec spec) {
 			Archetype = spec.ViewModel ?? "pistol";
 			pivot = new GameObject("Pivot").transform;
@@ -126,6 +231,9 @@ namespace ShootAR.Phantom
 			Color grip = PhantomTheme.Hex("1A1B20");
 			Color accent = spec != null && spec.ViewModel != null && spec.ViewModel.StartsWith("energy") ? PhantomTheme.Cyan : PhantomTheme.Accent;
 			if (spec != null && spec.MuzzleStyle == "heavy") accent = PhantomTheme.Yellow;
+
+			// Prefer imported APK weapon model (.obj under Resources/Models/Weapons/<id>).
+			if (TryBuildImportedModel(spec, PhantomTheme.Hex("323640"), accent)) { BuildCharacterRig(); return; }
 
 			string a = Archetype;
 			float barLen = 0.34f, barR = 0.028f, bodyLen = 0.30f, bodyH = 0.085f, bodyW = 0.062f;
@@ -213,6 +321,7 @@ namespace ShootAR.Phantom
 			}
 
 			for (int i = 0; i < pivot.childCount; i++) { /* parts already parented */ }
+			BuildCharacterRig();
 		}
 
 		/// <summary>Trigger a visual shot: recoil kick + muzzle flash.</summary>

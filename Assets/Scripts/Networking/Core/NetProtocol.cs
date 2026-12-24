@@ -44,13 +44,18 @@ namespace ShootAR.Net
 		public const string Ping = "PING";
 		public const string Pong = "PONG";
 		public const string ServerShutdown = "SERVER_SHUTDOWN";
+		public const string AmmoBoxSpawn = "AMMO_BOX_SPAWN";
+		public const string AmmoBoxCollected = "AMMO_BOX_COLLECTED";
+		public const string PickupRequest = "PICKUP_REQUEST";
+		public const string FlagEvent = "FLAG_EVENT";
 		public const string Error = "ERROR";
 
 		private static readonly HashSet<string> ValidTypes = new HashSet<string>(new string[] {
 			Hello, HelloAck, JoinRoom, JoinAccepted, JoinRejected, LeaveRoom, PlayerJoined, PlayerLeft,
 			PlayerSnapshot, PlayerPose, PlayerReady, ShootRequest, ShotResult, HitConfirmed, HealthUpdate,
 			AmmoUpdate, ReloadRequest, ReloadConfirmed, WeaponChange, WeaponChanged, PlayerEliminated,
-			PlayerRespawned, MatchStart, MatchEnd, LobbyState, Heartbeat, Ping, Pong, ServerShutdown, Error
+			PlayerRespawned, MatchStart, MatchEnd, LobbyState, Heartbeat, Ping, Pong, ServerShutdown,
+			AmmoBoxSpawn, AmmoBoxCollected, PickupRequest, FlagEvent, Error
 		});
 
 		public static bool IsKnownType(string type) {

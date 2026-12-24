@@ -28,6 +28,7 @@ namespace ShootAR.Net
 		public string PlayerId;
 		public Vec3 Pos;      // feet position
 		public float YawDeg;
+		public float Height;  // player height in meters (1.40 < h < 2.00; 0 => BasePlayerHeight)
 	}
 
 	public struct TargetHit
@@ -46,16 +47,48 @@ namespace ShootAR.Net
 	public static class Hitboxes
 	{
 		public const float EyeHeight = 1.62f;
+		public const float BasePlayerHeight = 1.75f;
+		public const float DefaultPlayerHeight = 1.70f;
+		public const float MinPlayerHeight = 1.40f;
+		public const float MaxPlayerHeight = 2.00f;
 		public const float ArenaRadius = 14.5f;
 		public const float BoundsRadius = 13.0f;
 		public const float MaxPitch = 85f;
 
+		public static bool IsValidHeight(float h) {
+			return !float.IsNaN(h) && !float.IsInfinity(h) && h > MinPlayerHeight && h < MaxPlayerHeight;
+		}
+
+		public static float ScaleForHeight(float heightMeters) {
+			float h = heightMeters > 0f ? heightMeters : BasePlayerHeight;
+			if (h < MinPlayerHeight) h = MinPlayerHeight;
+			if (h > MaxPlayerHeight) h = MaxPlayerHeight;
+			return h / BasePlayerHeight;
+		}
+
+		public static float EyeHeightFor(float heightMeters) {
+			return EyeHeight * ScaleForHeight(heightMeters);
+		}
+
+		// 10-part standing humanoid silhouette hitbox (~1.75 m tall, player-local space: feet = origin).
+		// Proportions match the anatomical silhouette: head, neck, chest, waist/pelvis, upper arms, forearms/hands, left/right legs.
 		public static readonly HitboxDef[] Defs = new HitboxDef[] {
-			new HitboxDef { Kind = HitboxKind.Head,     Multiplier = 2.00f, IsSphere = true,  Center = new Vec3(0f, 1.62f, 0f),  HalfExtents = new Vec3(0.17f, 0.17f, 0.17f) },
-			new HitboxDef { Kind = HitboxKind.Torso,    Multiplier = 1.00f, IsSphere = false, Center = new Vec3(0f, 1.19f, 0f),  HalfExtents = new Vec3(0.23f, 0.29f, 0.13f) },
-			new HitboxDef { Kind = HitboxKind.ArmLeft,  Multiplier = 0.75f, IsSphere = false, Center = new Vec3(-0.34f, 1.20f, 0f), HalfExtents = new Vec3(0.095f, 0.25f, 0.10f) },
-			new HitboxDef { Kind = HitboxKind.ArmRight, Multiplier = 0.75f, IsSphere = false, Center = new Vec3(0.34f, 1.20f, 0f),  HalfExtents = new Vec3(0.095f, 0.25f, 0.10f) },
-			new HitboxDef { Kind = HitboxKind.Legs,     Multiplier = 0.70f, IsSphere = false, Center = new Vec3(0f, 0.46f, 0f),   HalfExtents = new Vec3(0.20f, 0.44f, 0.13f) }
+			// Head + neck
+			new HitboxDef { Kind = HitboxKind.Head,     Multiplier = 2.00f, IsSphere = true,  Center = new Vec3(0f, 1.63f, 0f),     HalfExtents = new Vec3(0.125f, 0.125f, 0.125f) },
+			new HitboxDef { Kind = HitboxKind.Head,     Multiplier = 1.50f, IsSphere = false, Center = new Vec3(0f, 1.49f, 0f),     HalfExtents = new Vec3(0.055f, 0.055f, 0.055f) },
+			// Upper torso / chest & shoulders
+			new HitboxDef { Kind = HitboxKind.Torso,    Multiplier = 1.00f, IsSphere = false, Center = new Vec3(0f, 1.28f, 0f),     HalfExtents = new Vec3(0.20f, 0.17f, 0.115f) },
+			// Waist / pelvis
+			new HitboxDef { Kind = HitboxKind.Torso,    Multiplier = 0.95f, IsSphere = false, Center = new Vec3(0f, 0.96f, 0f),     HalfExtents = new Vec3(0.155f, 0.15f, 0.105f) },
+			// Left arm (upper arm + forearm/hand)
+			new HitboxDef { Kind = HitboxKind.ArmLeft,  Multiplier = 0.75f, IsSphere = false, Center = new Vec3(-0.275f, 1.25f, 0f), HalfExtents = new Vec3(0.06f, 0.15f, 0.06f) },
+			new HitboxDef { Kind = HitboxKind.ArmLeft,  Multiplier = 0.70f, IsSphere = false, Center = new Vec3(-0.315f, 0.94f, 0f), HalfExtents = new Vec3(0.05f, 0.16f, 0.05f) },
+			// Right arm (upper arm + forearm/hand)
+			new HitboxDef { Kind = HitboxKind.ArmRight, Multiplier = 0.75f, IsSphere = false, Center = new Vec3(0.275f, 1.25f, 0f),  HalfExtents = new Vec3(0.06f, 0.15f, 0.06f) },
+			new HitboxDef { Kind = HitboxKind.ArmRight, Multiplier = 0.70f, IsSphere = false, Center = new Vec3(0.315f, 0.94f, 0f),  HalfExtents = new Vec3(0.05f, 0.16f, 0.05f) },
+			// Left & right legs (thigh + calf/foot)
+			new HitboxDef { Kind = HitboxKind.Legs,     Multiplier = 0.70f, IsSphere = false, Center = new Vec3(-0.10f, 0.41f, 0f),  HalfExtents = new Vec3(0.08f, 0.41f, 0.085f) },
+			new HitboxDef { Kind = HitboxKind.Legs,     Multiplier = 0.70f, IsSphere = false, Center = new Vec3(0.10f, 0.41f, 0f),   HalfExtents = new Vec3(0.08f, 0.41f, 0.085f) }
 		};
 
 		public static HitboxDef Def(HitboxKind kind) {
@@ -64,6 +97,7 @@ namespace ShootAR.Net
 		}
 
 		public static Vec3 Eye(Vec3 feet) { return new Vec3(feet.X, feet.Y + EyeHeight, feet.Z); }
+		public static Vec3 EyeFor(Vec3 feet, float heightMeters) { return new Vec3(feet.X, feet.Y + EyeHeightFor(heightMeters), feet.Z); }
 
 		/// <summary>World delta -> player-local delta (inverse of yaw rotation around +Y).</summary>
 		public static Vec3 ToLocal(Vec3 worldDelta, float yawDeg) {
@@ -78,11 +112,12 @@ namespace ShootAR.Net
 			return new Vec3(localDelta.X * c + localDelta.Z * s, localDelta.Y, -localDelta.X * s + localDelta.Z * c);
 		}
 
-		/// <summary>Ray (world space) against one player's hitboxes. Returns nearest hit.</summary>
-		public static bool RaycastPlayer(Vec3 origin, Vec3 dir, Vec3 feetPos, float yawDeg, float maxDist, out PlayerHit best) {
+		/// <summary>Ray (world space) against one player's hitboxes scaled to their body height. Returns nearest hit.</summary>
+		public static bool RaycastPlayer(Vec3 origin, Vec3 dir, Vec3 feetPos, float yawDeg, float maxDist, out PlayerHit best, float heightMeters = BasePlayerHeight) {
 			best = default(PlayerHit);
 			float bestT = maxDist;
 			bool any = false;
+			float scale = ScaleForHeight(heightMeters);
 
 			// Work in player-local space (ray origin/direction rotated by -yaw).
 			Vec3 lo = ToLocal(origin - feetPos, yawDeg);
@@ -94,12 +129,14 @@ namespace ShootAR.Net
 
 			for (int i = 0; i < Defs.Length; i++) {
 				HitboxDef h = Defs[i];
+				Vec3 c = h.Center * scale;
+				Vec3 he = h.HalfExtents * scale;
 				float t;
 				if (h.IsSphere) {
-					if (!RaySphere(lo, ld, h.Center, h.HalfExtents.X, out t)) continue;
+					if (!RaySphere(lo, ld, c, he.X, out t)) continue;
 				}
 				else {
-					if (!RayBox(lo, ld, h.Center, h.HalfExtents, out t)) continue;
+					if (!RayBox(lo, ld, c, he, out t)) continue;
 				}
 				if (t >= 0f && t <= bestT) {
 					bestT = t;
@@ -124,7 +161,7 @@ namespace ShootAR.Net
 				PlayerTarget tgt = targets[i];
 				if (tgt.PlayerId == null || tgt.PlayerId == ignorePlayerId) continue;
 				PlayerHit ph;
-				if (!RaycastPlayer(origin, dir, tgt.Pos, tgt.YawDeg, bestT, out ph)) continue;
+				if (!RaycastPlayer(origin, dir, tgt.Pos, tgt.YawDeg, bestT, out ph, tgt.Height)) continue;
 				if (ph.Distance <= bestT) {
 					bestT = ph.Distance;
 					hit.PlayerId = tgt.PlayerId;

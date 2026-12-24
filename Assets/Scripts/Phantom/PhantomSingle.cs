@@ -44,7 +44,7 @@ namespace ShootAR.Phantom
 			GameManager g = FindObjectOfType<GameManager>();
 			GameState s = FindObjectOfType<GameState>();
 			if (p == null || g == null || s == null) {
-				error = "Single-player scene objects not found (Player/GameManager/GameState).";
+				error = "Không tìm thấy đối tượng cảnh chơi đơn (Player/GameManager/GameState).";
 				return null;
 			}
 			var go = new GameObject("PhantomSingle");
@@ -88,7 +88,7 @@ namespace ShootAR.Phantom
 
 			PhantomAudio.PlayMusic("bgm_arena");
 			PhantomAudio.PlayAux("match_start", 0.55f);
-			ShowBanner("ROUND " + Mathf.Max(1, gs.Level).ToString("00") + "  ·  DEFEND THE CORE");
+			ShowBanner("VÒNG " + Mathf.Max(1, gs.Level).ToString("00") + "  ·  BẢO VỆ LÕI");
 			ApplyQuality();
 		}
 
@@ -115,7 +115,7 @@ namespace ShootAR.Phantom
 			// ---- Top-left: vitals ----
 			var vit = PhantomUI.Panel(hud, "Vitals", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.9f), PhantomTheme.SurfaceLine, false, 2f);
 			PhantomUI.Place(vit, 0, 1, 36, -28, 470, 132);
-			var vt = PhantomUI.Label(vit, "T", "GHOST INTEGRITY", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			var vt = PhantomUI.Label(vit, "T", "ĐỘ BỀN MA", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(vt.rectTransform, 0, 1, 22, -14, 300, 24);
 			healthText = PhantomUI.Label(vit, "V", "6 / 6", 34, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperRight);
 			PhantomUI.Place(healthText.rectTransform, 1, 1, -22, -8, 180, 40);
@@ -136,15 +136,15 @@ namespace ShootAR.Phantom
 			// ---- Top-centre: round + score ----
 			var top = PhantomUI.Panel(hud, "TopCenter", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.9f), PhantomTheme.SurfaceLine, false, 2f);
 			PhantomUI.Place(top, 0.5f, 1, 0, -28, 620, 104);
-			roundText = PhantomUI.Label(top, "Round", "ROUND 01", 38, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
+			roundText = PhantomUI.Label(top, "Round", "VÒNG 01", 38, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
 			PhantomUI.Place(roundText.rectTransform, 0, 0.5f, 26, 0, 280, 52);
 			var sep = PhantomUI.Img(top, "Sep", PhantomTheme.Solid, PhantomTheme.Accent);
 			PhantomUI.Place(sep.rectTransform, 0.5f, 0.5f, -40, 0, 4, 56);
-			scoreText = PhantomUI.Label(top, "Score", "SCORE 0", 34, PhantomTheme.Yellow, PhantomTheme.Title, TextAnchor.MiddleRight);
+			scoreText = PhantomUI.Label(top, "Score", "ĐIỂM 0", 34, PhantomTheme.Yellow, PhantomTheme.Title, TextAnchor.MiddleRight);
 			PhantomUI.Place(scoreText.rectTransform, 1, 0.5f, -26, 0, 300, 48);
 
 			// ---- Top-right: pause ----
-			var pause = PhantomUI.Button(hud, "PauseBtn", "II   PAUSE", ButtonKind.Secondary, delegate { TogglePause(); }, 24);
+			var pause = PhantomUI.Button(hud, "PauseBtn", "II   TẠM DỪNG", ButtonKind.Secondary, delegate { TogglePause(); }, 24);
 			PhantomUI.Place((RectTransform)pause.transform, 1, 1, -36, -28, 210, 66);
 
 			// ---- Bottom-right: weapon card ----
@@ -173,21 +173,21 @@ namespace ShootAR.Phantom
 			// ---- Bottom-right: fire + reload + swap ----
 			var firePanel = PhantomUI.Panel(hud, "FireBtn", PhantomTheme.WithAlpha(PhantomTheme.Accent, 0.92f), PhantomTheme.AccentSoft, false, 3f);
 			PhantomUI.Place(firePanel, 1, 0, -46, 48, 216, 216);
-			var ft = PhantomUI.Label(firePanel, "T", "FIRE", 44, Color.white, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			var ft = PhantomUI.Label(firePanel, "T", "BẮN", 44, Color.white, PhantomTheme.Title, TextAnchor.MiddleCenter);
 			PhantomUI.Stretch(ft.rectTransform, 6, 6, 0, 6);
-			var fsub = PhantomUI.Label(firePanel, "S", "HOLD FOR AUTO", 16, PhantomTheme.WithAlpha(Color.white, 0.75f), PhantomTheme.Mono, TextAnchor.LowerCenter);
+			var fsub = PhantomUI.Label(firePanel, "S", "GIỮ ĐỂ BẮN LIÊN", 16, PhantomTheme.WithAlpha(Color.white, 0.75f), PhantomTheme.Mono, TextAnchor.LowerCenter);
 			PhantomUI.Stretch(fsub.rectTransform, 6, 6, 0, 28);
 			fireHold = firePanel.gameObject.AddComponent<HoldButton>();
 			fireHold.OnDown += delegate { PhantomAudio.PlayAux("ui_press", 0.4f); };
 
-			var reloadBtn = PhantomUI.Button(hud, "ReloadBtn", "RELOAD", ButtonKind.Secondary, delegate { if (weapon != null) weapon.StartReload(); }, 26);
+			var reloadBtn = PhantomUI.Button(hud, "ReloadBtn", "NẠP ĐẠN", ButtonKind.Secondary, delegate { if (weapon != null) weapon.StartReload(); }, 26);
 			PhantomUI.Place((RectTransform)reloadBtn.transform, 1, 0, -282, 48, 196, 86);
 			reloadBtnRoot = (RectTransform)reloadBtn.transform;
-			var swapBtn = PhantomUI.Button(hud, "SwapBtn", "LOADOUT", ButtonKind.Cyan, delegate { OpenWeaponPicker(); }, 26);
+			var swapBtn = PhantomUI.Button(hud, "SwapBtn", "TRANG BỊ", ButtonKind.Cyan, delegate { OpenWeaponPicker(); }, 26);
 			PhantomUI.Place((RectTransform)swapBtn.transform, 1, 0, -282, 146, 196, 86);
 
 			// ---- Bottom-left: hint ----
-			hint = PhantomUI.Label(hud, "Hint", "GYRO AIM  ·  TAP TO SHOOT  ·  HOLD FOR AUTOMATIC WEAPONS", 19, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
+			hint = PhantomUI.Label(hud, "Hint", "NGẮM GYRO  ·  CHẠM ĐỂ BẮN  ·  GIỮ ĐỂ BẮN TỰ ĐỘNG", 19, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
 			PhantomUI.Place(hint.rectTransform, 0, 0, 40, 40, 900, 28);
 
 			// Banner
@@ -224,7 +224,7 @@ namespace ShootAR.Phantom
 			// Round banner lifecycle.
 			if (bannerUntil > 0f && Time.unscaledTime > bannerUntil) { bannerUntil = 0f; banner.text = ""; }
 			if (gs.Level != lastLevel) {
-				if (lastLevel != -1) ShowBanner("ROUND " + gs.Level.ToString("00") + "  ·  INCOMING");
+				if (lastLevel != -1) ShowBanner("VÒNG " + gs.Level.ToString("00") + "  ·  ĐANG TỚI");
 				lastLevel = gs.Level;
 			}
 
@@ -256,8 +256,8 @@ namespace ShootAR.Phantom
 			if (healthFill != null) healthFill.color = hp <= 1 ? PhantomTheme.Danger : (hp <= 3 ? PhantomTheme.Yellow : PhantomTheme.AccentSoft);
 
 			// Top
-			if (roundText != null) roundText.text = "ROUND " + Mathf.Max(1, gs.Level).ToString("00");
-			if (scoreText != null) scoreText.text = "SCORE " + (score != null ? score.Score : 0).ToString("000000");
+			if (roundText != null) roundText.text = "VÒNG " + Mathf.Max(1, gs.Level).ToString("00");
+			if (scoreText != null) scoreText.text = "ĐIỂM " + (score != null ? score.Score : 0).ToString("000000");
 
 			// Weapon
 			var spec = weapon.Spec;
@@ -265,8 +265,8 @@ namespace ShootAR.Phantom
 				if (lastWeaponShown != spec.Id) {
 					lastWeaponShown = spec.Id;
 					weaponName.text = spec.Name.ToUpperInvariant();
-					weaponClass.text = spec.Category.ToUpperInvariant() + "  ·  " + PhantomUI.FireModeLabel(spec) + "  ·  " + Mathf.RoundToInt(spec.FireRate * 60f) + " RPM";
-					weaponTrait.text = spec.IsBurst ? spec.BurstCount + "-round burst" : (spec.Pellets > 1 ? spec.Pellets + " pellets / shot" : (spec.Scoped ? "Scoped · long range" : "Effective " + Mathf.RoundToInt(spec.EffectiveRange) + "m"));
+					weaponClass.text = PhantomUI.CategoryLabel(spec.Category) + "  ·  " + PhantomUI.FireModeLabel(spec) + "  ·  " + Mathf.RoundToInt(spec.FireRate * 60f) + " PHÁT/PHÚT";
+					weaponTrait.text = spec.IsBurst ? "Loạt " + spec.BurstCount + " viên" : (spec.Pellets > 1 ? spec.Pellets + " viên / phát" : (spec.Scoped ? "Có ống ngắm · tầm xa" : "Tầm hiệu quả " + Mathf.RoundToInt(spec.EffectiveRange) + "m"));
 					var sprite = PhantomTheme.WeaponSprite(spec.Id);
 					if (weaponIcon != null) { weaponIcon.sprite = sprite; weaponIcon.enabled = sprite != null; }
 				}
@@ -281,18 +281,18 @@ namespace ShootAR.Phantom
 				float total = Mathf.Max(0.01f, weapon.ReloadTotal);
 				float done = 1f - Mathf.Clamp01(weapon.ReloadRemaining / total);
 				PhantomUI.SetBar(reloadFill, done);
-				reloadLabel.text = "RELOADING " + weapon.ReloadRemaining.ToString("0.0") + "s";
+				reloadLabel.text = "ĐANG NẠP " + weapon.ReloadRemaining.ToString("0.0") + "s";
 				reloadLabel.color = PhantomTheme.Yellow;
 			}
 			else if (spec != null && weapon.Mag == 0) {
-				reloadLabel.text = weapon.Reserve > 0 ? "EMPTY — RELOAD" : "NO AMMO";
+				reloadLabel.text = weapon.Reserve > 0 ? "HẾT ĐẠN — NẠP" : "KHÔNG CÒN ĐẠN";
 				reloadLabel.color = PhantomTheme.Danger;
 			}
 			else if (spec != null && weapon.Mag <= spec.Magazine * 0.25f) {
-				reloadLabel.text = "LOW AMMO";
+				reloadLabel.text = "SẮP HẾT ĐẠN";
 				reloadLabel.color = PhantomTheme.Yellow;
 			}
-			else { reloadLabel.text = "ARMED"; reloadLabel.color = PhantomTheme.Green; }
+			else { reloadLabel.text = "SẴN SÀNG"; reloadLabel.color = PhantomTheme.Green; }
 
 			// FPS
 			if (PhantomSettings.ShowFps) {
@@ -346,20 +346,20 @@ namespace ShootAR.Phantom
 			DimBackdrop("PauseBackdrop");
 			var card = PhantomUI.Panel(overlay, "PauseCard", PhantomTheme.Surface, PhantomTheme.Accent, false, 2f);
 			PhantomUI.Center(card, 0, 0, 760, 640);
-			var title = PhantomUI.Label(card, "T", "PAUSED", 64, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			var title = PhantomUI.Label(card, "T", "TẠM DỪNG", 64, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
 			PhantomUI.Place(title.rectTransform, 0.5f, 1, 0, -36, 700, 80);
-			var sub = PhantomUI.Label(card, "S", "ROUND " + Mathf.Max(1, gs.Level).ToString("00") + "  ·  SCORE " + (score != null ? score.Score : 0), 22, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleCenter);
+			var sub = PhantomUI.Label(card, "S", "VÒNG " + Mathf.Max(1, gs.Level).ToString("00") + "  ·  ĐIỂM " + (score != null ? score.Score : 0), 22, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleCenter);
 			PhantomUI.Place(sub.rectTransform, 0.5f, 1, 0, -122, 700, 30);
-			var b1 = PhantomUI.Button(card, "Resume", "RESUME", ButtonKind.Primary, delegate { HideOverlayInternal(); }, 30);
+			var b1 = PhantomUI.Button(card, "Resume", "TIẾP TỤC", ButtonKind.Primary, delegate { HideOverlayInternal(); }, 30);
 			PhantomUI.Place((RectTransform)b1.transform, 0.5f, 1, 0, -190, 600, 86);
-			var b2 = PhantomUI.Button(card, "Restart", "RESTART ROUND", ButtonKind.Secondary, delegate {
+			var b2 = PhantomUI.Button(card, "Restart", "CHƠI LẠI VÒNG", ButtonKind.Secondary, delegate {
 				gs.Paused = false;
 				SceneManager.LoadScene(1);
 			}, 28);
 			PhantomUI.Place((RectTransform)b2.transform, 0.5f, 1, 0, -292, 600, 82);
-			var b3 = PhantomUI.Button(card, "Picker", "CHANGE LOADOUT", ButtonKind.Cyan, delegate { OpenWeaponPicker(); }, 28);
+			var b3 = PhantomUI.Button(card, "Picker", "ĐỔI TRANG BỊ", ButtonKind.Cyan, delegate { OpenWeaponPicker(); }, 28);
 			PhantomUI.Place((RectTransform)b3.transform, 0.5f, 1, 0, -390, 600, 82);
-			var b4 = PhantomUI.Button(card, "Menu", "QUIT TO MAIN MENU", ButtonKind.Danger, delegate {
+			var b4 = PhantomUI.Button(card, "Menu", "THOÁT VỀ MENU CHÍNH", ButtonKind.Danger, delegate {
 				gs.Paused = false;
 				Time.timeScale = 1f;
 				SceneManager.LoadScene(0);
@@ -374,26 +374,26 @@ namespace ShootAR.Phantom
 			overlay.localScale = Vector3.one;
 			var card = PhantomUI.Panel(overlay, "ResultCard", PhantomTheme.Surface, win ? PhantomTheme.Green : PhantomTheme.Danger, false, 2f);
 			PhantomUI.Center(card, 0, 0, 860, 560);
-			var tag = PhantomUI.Label(card, "Tag", win ? "SECTOR CLEARED" : "SIGNAL LOST", 20, win ? PhantomTheme.Green : PhantomTheme.Danger, PhantomTheme.Mono, TextAnchor.MiddleCenter);
+			var tag = PhantomUI.Label(card, "Tag", win ? "KHU VỰC ĐÃ DỌN SẠCH" : "MẤT TÍN HIỆU", 20, win ? PhantomTheme.Green : PhantomTheme.Danger, PhantomTheme.Mono, TextAnchor.MiddleCenter);
 			PhantomUI.Place(tag.rectTransform, 0.5f, 1, 0, -44, 700, 28);
-			var title = PhantomUI.Label(card, "Title", win ? "ROUND WON" : "GAME OVER", 84, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			var title = PhantomUI.Label(card, "Title", win ? "THẮNG VÒNG" : "KẾT THÚC", 84, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
 			PhantomUI.Place(title.rectTransform, 0.5f, 1, 0, -84, 800, 100);
 			int survived = Mathf.Max(0, gs.Level - Configuration.StartingLevel);
 			var stats = PhantomUI.Label(card, "Stats",
-				(win ? "All hostiles neutralised. Supplies recovered." : "The swarm overwhelmed your position.") + "\n\n" +
-				"ROUND  " + Mathf.Max(1, gs.Level).ToString("00") + "     SCORE  " + (score != null ? score.Score : 0) + "\n" +
-				"ROUNDS SURVIVED  " + (win ? survived : survived),
+				(win ? "Đã hạ toàn bộ địch. Thu hồi tiếp tế." : "Bầy quái đã áp đảo vị trí của bạn.") + "\n\n" +
+				"VÒNG  " + Mathf.Max(1, gs.Level).ToString("00") + "     ĐIỂM  " + (score != null ? score.Score : 0) + "\n" +
+				"SỐ VÒNG SỐNG SÓT  " + (win ? survived : survived),
 				24, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperCenter, true);
 			PhantomUI.Place(stats.rectTransform, 0.5f, 1, 0, -212, 780, 160);
 			// Continue -> original GameManager handler (advance level or reload on defeat).
-			var go = PhantomUI.Button(card, "Continue", win ? "DEPLOY NEXT ROUND   ▸" : "REDEPLOY   ▸", win ? ButtonKind.Primary : ButtonKind.Danger, delegate {
+			var go = PhantomUI.Button(card, "Continue", win ? "VÀO VÒNG TIẾP   ▸" : "TRIỂN KHAI LẠI   ▸", win ? ButtonKind.Primary : ButtonKind.Danger, delegate {
 				PhantomAudio.PlayAux(win ? "ui_press" : "respawn", 0.8f);
 				if (legacyFireButton != null) {
 					legacyFireButton.onClick.Invoke();
 					// RoundWon / GameOver are cleared synchronously for RoundWon; scene reload handles defeat.
 					HideOverlayInternal();
 					resultShowing = false;
-					if (win) ShowBanner("ROUND " + Mathf.Max(1, gs.Level).ToString("00") + "  ·  INCOMING");
+					if (win) ShowBanner("VÒNG " + Mathf.Max(1, gs.Level).ToString("00") + "  ·  ĐANG TỚI");
 				}
 				else {
 					SceneManager.LoadScene(1);
@@ -413,11 +413,11 @@ namespace ShootAR.Phantom
 			DimBackdrop("PickerBackdrop");
 			var card = PhantomUI.Panel(overlay, "PickerCard", PhantomTheme.Surface, PhantomTheme.Cyan, false, 2f);
 			PhantomUI.Center(card, 0, 0, 1720, 940);
-			var title = PhantomUI.Label(card, "T", "CHOOSE LOADOUT", 46, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperLeft);
+			var title = PhantomUI.Label(card, "T", "CHỌN TRANG BỊ", 46, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperLeft);
 			PhantomUI.Place(title.rectTransform, 0, 1, 110, -22, 800, 60);
-			var sub = PhantomUI.Label(card, "S", "21 WEAPONS  ·  TIME IS FROZEN WHILE YOU CHOOSE  ·  NEW WEAPON ARRIVES FULLY LOADED", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
+			var sub = PhantomUI.Label(card, "S", "21 VŨ KHÍ  ·  THỜI GIAN ĐÓNG BĂNG KHI CHỌN  ·  VŨ KHÍ MỚI ĐẦY ĐẠN", 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
 			PhantomUI.Place(sub.rectTransform, 1, 1, -44, -38, 900, 28);
-			var close = PhantomUI.Button(card, "Close", "✕  CLOSE", ButtonKind.Ghost, delegate {
+			var close = PhantomUI.Button(card, "Close", "✕  ĐÓNG", ButtonKind.Ghost, delegate {
 				HideOverlayInternal();
 				if (cameFromPause) TogglePause();
 			}, 24);
@@ -435,16 +435,16 @@ namespace ShootAR.Phantom
 				ic.preserveAspect = true;
 				var wn = PhantomUI.Label(row, "N", ww.Name, 27, PhantomTheme.Text, PhantomTheme.Bold, TextAnchor.LowerLeft);
 				PhantomUI.Place(wn.rectTransform, 0, 0.5f, 98, 12, 380, 34);
-				var wc = PhantomUI.Label(row, "C", ww.Category.ToUpperInvariant() + "  ·  " + PhantomUI.FireModeLabel(ww) + "  ·  " + Mathf.RoundToInt(ww.FireRate * 60f) + " RPM  ·  " + (ww.Pellets > 1 ? ww.Pellets + " PELLETS" : (ww.IsBurst ? ww.BurstCount + "-ROUND BURST" : "SINGLE")), 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+				var wc = PhantomUI.Label(row, "C", PhantomUI.CategoryLabel(ww.Category) + "  ·  " + PhantomUI.FireModeLabel(ww) + "  ·  " + Mathf.RoundToInt(ww.FireRate * 60f) + " PHÁT/PHÚT  ·  " + (ww.Pellets > 1 ? ww.Pellets + " VIÊN" : (ww.IsBurst ? "LOẠT " + ww.BurstCount + " VIÊN" : "ĐƠN PHÁT")), 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 				PhantomUI.Place(wc.rectTransform, 0, 0.5f, 98, -16, 760, 26);
-				var ws = PhantomUI.Label(row, "S", Mathf.RoundToInt(ww.Damage) + " DMG  ·  MAG " + ww.Magazine + "  ·  RESERVE " + ww.MaxReserve + "  ·  RELOAD " + ww.ReloadTime.ToString("0.0") + "s  ·  " + Mathf.RoundToInt(ww.EffectiveRange) + "m", 19, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
+				var ws = PhantomUI.Label(row, "S", Mathf.RoundToInt(ww.Damage) + " SÁT THƯƠNG  ·  BĂNG " + ww.Magazine + "  ·  DỰ TRỮ " + ww.MaxReserve + "  ·  NẠP " + ww.ReloadTime.ToString("0.0") + "s  ·  " + Mathf.RoundToInt(ww.EffectiveRange) + "m", 19, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
 				PhantomUI.Place(ws.rectTransform, 1, 0.5f, -160, 0, 700, 28);
 				if (sel) {
-					var t = PhantomUI.Label(row, "Eq", "EQUIPPED", 19, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleCenter);
+					var t = PhantomUI.Label(row, "Eq", "ĐANG DÙNG", 19, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleCenter);
 					PhantomUI.Place(t.rectTransform, 1, 0.5f, -24, 0, 120, 28);
 				}
 				else {
-					var pick = PhantomUI.Button(row, "Pick", "EQUIP", ButtonKind.Secondary, delegate {
+					var pick = PhantomUI.Button(row, "Pick", "CHỌN", ButtonKind.Secondary, delegate {
 						weapon.Equip(ww.Id, true);
 						PhantomAudio.PlayAux("ui_press", 0.7f);
 						HideOverlayInternal();

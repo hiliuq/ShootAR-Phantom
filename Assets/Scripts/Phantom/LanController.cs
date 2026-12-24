@@ -17,6 +17,7 @@ namespace ShootAR.Phantom
 		public bool Connected = true;
 		public bool IsHostClient;
 		public bool Alive = true;
+		public float Height = Hitboxes.DefaultPlayerHeight;
 		public string WeaponId = "standard_pistol";
 		public float Health = 100f;
 		public float Armor = 50f;
@@ -28,8 +29,15 @@ namespace ShootAR.Phantom
 		public bool Reloading;
 	}
 
+	public sealed class LanFlag {
+		public int Team;
+		public Vector3 Pos;
+		public string CarrierId = "";
+		public bool AtHome = true;
+	}
+
 	/// <summary>
-	/// Main-thread networking facade for both "Host on this phone" and "Join as client".
+	/// Main-thread networking facade for both "Mở phòng trên máy này" và "Vào phòng với tư cách máy khách".
 	/// Host mode runs a <see cref="LanServerHost"/> plus a loopback <see cref="LanClientSession"/>
 	/// so the hosting phone uses the exact same client protocol as everyone else.
 	/// All callbacks are pumped in Update(); UI and arena code never touch sockets directly.
@@ -70,9 +78,21 @@ namespace ShootAR.Phantom
 		public string EndReason = "";
 		public List<int> TeamScores = new List<int> { 0, 0 };
 		public List<LanPlayer> Standings = new List<LanPlayer>();
+		public readonly Dictionary<string, Vector3> AmmoBoxes = new Dictionary<string, Vector3>();
+		public readonly Dictionary<string, string> AmmoBoxKinds = new Dictionary<string, string>();
+		public float UavEndTime;
+		public string LastPickupToast = "";
+		public float LastPickupToastAt;
 		public string LastElimSummary = "";
 		public float LastElimAt;
 		public bool ServerShutdownSeen;
+		public int[] CtfScores = new int[] { 0, 0 };
+		public int CaptureLimit = 3;
+		public string InfectionZeroId = "";
+		public readonly LanFlag[] Flags = new LanFlag[] {
+			new LanFlag { Team = 0, Pos = new Vector3(0f, 0f, 11f), AtHome = true },
+			new LanFlag { Team = 1, Pos = new Vector3(0f, 0f, -11f), AtHome = true }
+		};
 
 		private string pendingName = "Phantom", pendingWeapon = "standard_pistol";
 		private LanServerHost host;
@@ -173,7 +193,7 @@ namespace ShootAR.Phantom
 		public ServerConfig BuildHostConfig(string roomName, string mode, int maxPlayers, int killLimit, float timeLimitSec, bool lowEnd, bool dedicated) {
 			var cfg = new ServerConfig {
 				RoomCode = NetRandom.RoomCode(),
-				RoomName = string.IsNullOrEmpty(roomName) ? "Phantom Arena" : roomName,
+				RoomName = string.IsNullOrEmpty(roomName) ? "Đấu Trường Phantom" : roomName,
 				HostName = PhantomSettings.PlayerName,
 				Mode = mode, MaxPlayers = maxPlayers, KillLimit = killLimit, TimeLimitSec = timeLimitSec,
 				LowEndMode = lowEnd, DedicatedHost = dedicated,
@@ -184,10 +204,16 @@ namespace ShootAR.Phantom
 			return cfg;
 		}
 
-		public bool StartHostSession(ServerConfig cfg, string playerName, string weaponId, out string error) {
+		public bool StartHostSession(ServerConfig cfg, string playerName, string weaponId, out string error, float heightMeters = 0f) {
 			error = null;
 			LeaveInternal(true);
-			if (cfg == null) cfg = BuildHostConfig("Phantom Arena", "ffa", 8, 15, 300f, false, false);
+			if (!Hitboxes.IsValidHeight(heightMeters)) {
+				error = "Chiều cao phải lớn hơn 1.40m và nhỏ hơn 2.00m.";
+				LastError = error;
+				Phase = "error";
+				return false;
+			}
+			if (cfg == null) cfg = BuildHostConfig("Đấu Trường Phantom", "ffa", 8, 15, 300f, false, false);
 			host = new LanServerHost(cfg);
 			HostToken = host.HostToken;
 			HostPort = 0;
@@ -200,13 +226,19 @@ namespace ShootAR.Phantom
 			if (!OpenSession("127.0.0.1", HostPort, HostToken, out error)) { host.Stop(); host = null; Role = "idle"; Phase = "error"; LastError = error; return false; }
 			Phase = "connecting";
 			pendingJoin = true;
-			Send(NetProtocol.JoinRoom, Json.Obj("roomCode", cfg.RoomCode, "name", pendingName, "weaponId", pendingWeapon, "hostToken", HostToken));
+			Send(NetProtocol.JoinRoom, Json.Obj("roomCode", cfg.RoomCode, "name", pendingName, "weaponId", pendingWeapon, "height", Math.Round(heightMeters, 2), "hostToken", HostToken));
 			return true;
 		}
 
-		public bool JoinSession(string address, int port, string roomCode, string playerName, string weaponId, string reconnectToken, out string error) {
+		public bool JoinSession(string address, int port, string roomCode, string playerName, string weaponId, string reconnectToken, out string error, float heightMeters = 0f) {
 			error = null;
 			LeaveInternal(true);
+			if (!Hitboxes.IsValidHeight(heightMeters)) {
+				error = "Chiều cao phải lớn hơn 1.40m và nhỏ hơn 2.00m.";
+				LastError = error;
+				Phase = "error";
+				return false;
+			}
 			Role = "client";
 			pendingName = string.IsNullOrEmpty(playerName) ? PhantomSettings.PlayerName : playerName;
 			pendingWeapon = string.IsNullOrEmpty(weaponId) ? PhantomSettings.LastWeapon : weaponId;
@@ -214,7 +246,7 @@ namespace ShootAR.Phantom
 			if (!OpenSession(address, port, "", out error)) { Role = "idle"; Phase = "error"; LastError = error; return false; }
 			Phase = "connecting";
 			pendingJoin = true;
-			var payload = Json.Obj("roomCode", (roomCode ?? "").Trim().ToUpperInvariant(), "name", pendingName, "weaponId", pendingWeapon);
+			var payload = Json.Obj("roomCode", (roomCode ?? "").Trim().ToUpperInvariant(), "name", pendingName, "weaponId", pendingWeapon, "height", Math.Round(heightMeters, 2));
 			if (!string.IsNullOrEmpty(reconnectToken)) payload["token"] = reconnectToken;
 			Send(NetProtocol.JoinRoom, payload);
 			return true;
@@ -246,6 +278,7 @@ namespace ShootAR.Phantom
 		}
 		public void SendShoot(Vector3 dir) { Send(NetProtocol.ShootRequest, Json.Obj("dir", Arr3(dir))); }
 		public void SendReload() { Send(NetProtocol.ReloadRequest, Json.Obj()); }
+		public void SendPickup(string boxId) { Send(NetProtocol.PickupRequest, Json.Obj("id", boxId ?? "")); }
 
 		/// <summary>Leave the current room (stops server if hosting) and go back to idle.</summary>
 		public void Leave() {
@@ -260,7 +293,7 @@ namespace ShootAR.Phantom
 			session = null;
 			try { if (host != null) host.Stop(); } catch (Exception) { }
 			host = null;
-			players.Clear(); allowedWeapons.Clear(); drained.Clear(); hostEvents.Clear();
+			players.Clear(); allowedWeapons.Clear(); drained.Clear(); hostEvents.Clear(); AmmoBoxes.Clear();
 			standingsClear();
 			SelfId = ""; Token = ""; RoomCode = ""; RoomName = ""; HostName = ""; HostToken = ""; HostPort = 0;
 			Phase = "idle"; Role = "idle"; ServerShutdownSeen = false;
@@ -309,12 +342,12 @@ namespace ShootAR.Phantom
 				host = null;
 				Role = "idle";
 				Phase = "closed";
-				StatusLine = "Host stopped.";
+				StatusLine = "Máy chủ đã dừng.";
 			}
 			else if (Role == "client") {
 				Role = "idle";
 				Phase = "closed";
-				if (!ServerShutdownSeen) StatusLine = "Disconnected from host.";
+				if (!ServerShutdownSeen) StatusLine = "Mất kết nối với chủ phòng.";
 			}
 			if (abnormal) OnChanged?.Invoke();
 		}
@@ -341,7 +374,7 @@ namespace ShootAR.Phantom
 					case NetProtocol.JoinRejected: {
 						pendingJoin = false;
 						LastErrorCode = Json.GetString(p, "reason", "rejected");
-						LastError = Json.GetString(p, "message", "Join rejected (" + LastErrorCode + ").");
+						LastError = Json.GetString(p, "message", "Bị từ chối vào phòng (" + LastErrorCode + ").");
 						Phase = "error";
 						PhantomAudio.PlayAux("ui_error", 0.8f);
 					} break;
@@ -351,13 +384,13 @@ namespace ShootAR.Phantom
 					} break;
 					case NetProtocol.PlayerJoined: {
 						string pid = Json.GetString(p, "playerId", "");
-						string pname = Json.GetString(p, "name", "Player");
+						string pname = Json.GetString(p, "name", "Người chơi");
 						if (!string.IsNullOrEmpty(pid) && pid != SelfId) PhantomAudio.PlayAux("mp_notify", 0.7f);
-						StatusLine = pname + (Json.GetBool(p, "reconnected", false) ? " reconnected" : " joined");
+						StatusLine = pname + (Json.GetBool(p, "reconnected", false) ? " đã kết nối lại" : " đã vào phòng");
 					} break;
 					case NetProtocol.PlayerLeft: {
 						string pid = Json.GetString(p, "playerId", "");
-						string pname = Json.GetString(p, "name", "Player");
+						string pname = Json.GetString(p, "name", "Người chơi");
 						if (Json.GetBool(p, "temporary", false)) {
 							LanPlayer lp = GetPlayer(pid);
 							if (lp != null) lp.Connected = false;
@@ -365,7 +398,7 @@ namespace ShootAR.Phantom
 							players.Remove(pid);
 						}
 						PhantomAudio.PlayAux("mp_disconnect", 0.6f);
-						StatusLine = pname + (Json.GetBool(p, "temporary", false) ? " disconnected (reconnect window open)" : " left");
+						StatusLine = pname + (Json.GetBool(p, "temporary", false) ? " mất kết nối (còn thời gian kết nối lại)" : " đã rời phòng");
 					} break;
 					case NetProtocol.WeaponChanged: {
 						string wid = Json.GetString(p, "weaponId", "");
@@ -381,11 +414,16 @@ namespace ShootAR.Phantom
 						FriendlyFire = Json.GetBool(p, "friendlyFire", FriendlyFire);
 						MatchEndsIn = Math.Max(0f, Json.GetFloat(p, "timeLimit", TimeLimitSec));
 						WinnerId = ""; WinnerTeam = -1; EndReason = ""; ServerShutdownSeen = false;
+						CaptureLimit = Json.GetInt(p, "ctfCaptureLimit", 3);
+						InfectionZeroId = Json.GetString(p, "infectionZeroId", "");
+						ApplyCtfScores(p.ContainsKey("ctfScores") ? p["ctfScores"] : null);
+						if (p.ContainsKey("flags")) ApplyFlags(Json.AsList(p["flags"]));
 						// AMMO_UPDATE is sent just before MATCH_START; carry the fresh local magazine across the player-list rebuild.
 						LanPlayer prevSelf = Self;
 						int keepMag = prevSelf != null ? prevSelf.Mag : 0, keepReserve = prevSelf != null ? prevSelf.Reserve : 0;
 						players.Clear();
 						ApplySnapshotPlayers(Json.AsList(p["players"]), false);
+						if (p.ContainsKey("ammoBoxes")) ApplyAmmoBoxes(Json.AsList(p["ammoBoxes"]));
 						LanPlayer newSelf = Self;
 						if (newSelf != null && prevSelf != null) { newSelf.Mag = keepMag; newSelf.Reserve = keepReserve; }
 						LastElimSummary = "";
@@ -395,6 +433,66 @@ namespace ShootAR.Phantom
 						MatchEndsIn = Json.GetFloat(p, "endsIn", MatchEndsIn);
 						MatchDuration = Json.GetFloat(p, "matchTime", MatchDuration);
 						ApplySnapshotPlayers(Json.AsList(p["players"]), true);
+						if (p.ContainsKey("ammoBoxes")) ApplyAmmoBoxes(Json.AsList(p["ammoBoxes"]));
+						if (p.ContainsKey("ctfScores")) ApplyCtfScores(p["ctfScores"]);
+						if (p.ContainsKey("flags")) ApplyFlags(Json.AsList(p["flags"]));
+					} break;
+					case NetProtocol.FlagEvent: {
+						string kind = Json.GetString(p, "kind", "");
+						int team = Json.GetInt(p, "team", 0);
+						Vector3 fpos;
+						if (team >= 0 && team < 2 && TryVec3(p.ContainsKey("pos") ? p["pos"] : null, out fpos)) {
+							Flags[team].Pos = fpos;
+							Flags[team].CarrierId = "";
+							Flags[team].AtHome = kind == "returned" || kind == "captured";
+						}
+						if (kind == "picked" && team >= 0 && team < 2) {
+							Flags[team].CarrierId = Json.GetString(p, "playerId", "");
+							Flags[team].AtHome = false;
+							string who = Json.GetString(p, "playerName", "");
+							LastPickupToast = (team == (Self != null ? Self.Team : 0) ? "CỜ PHE TA ĐÃ BỊ LẤY!" : "ĐÃ LẤY CỜ ĐỊCH: " + who);
+							LastPickupToastAt = Time.unscaledTime;
+							PhantomAudio.PlayAux("ammo_pickup", 0.8f);
+						}
+						else if (kind == "captured") {
+							int st = Json.GetInt(p, "scorerTeam", 0);
+							int sc = Json.GetInt(p, "score", 0);
+							if (st >= 0 && st < 2) CtfScores[st] = sc;
+							string who = Json.GetString(p, "playerName", "");
+							LastPickupToast = (st == (Self != null ? Self.Team : 0) ? "PHE TA GHI ĐIỂM!" : "PHE ĐỊCH GHI ĐIỂM!") + "  " + sc + "/" + CaptureLimit;
+							LastPickupToastAt = Time.unscaledTime;
+							PhantomAudio.PlayAux(st == (Self != null ? Self.Team : 0) ? "victory" : "ui_error", 0.65f);
+						}
+						else if (kind == "returned") {
+							LastPickupToast = "CỜ ĐÃ TRỞ VỀ CĂN CỨ";
+							LastPickupToastAt = Time.unscaledTime;
+						}
+					} break;
+					case NetProtocol.AmmoBoxSpawn: {
+						string bid = Json.GetString(p, "id", "");
+						string bkind = Json.GetString(p, "kind", "ammo");
+						Vector3 bpos;
+						if (bid.Length > 0 && TryVec3(p.ContainsKey("pos") ? p["pos"] : null, out bpos)) {
+							AmmoBoxes[bid] = bpos;
+							AmmoBoxKinds[bid] = bkind;
+						}
+					} break;
+					case NetProtocol.AmmoBoxCollected: {
+						string bid = Json.GetString(p, "id", "");
+						string bkind = Json.GetString(p, "kind", "ammo");
+						int added = Json.GetInt(p, "added", 0);
+						if (bid.Length > 0) { AmmoBoxes.Remove(bid); AmmoBoxKinds.Remove(bid); }
+						if (Json.GetString(p, "playerId", "") == SelfId) {
+							PhantomAudio.PlayAux("ammo_pickup", 0.9f);
+							if (bkind == "uav") {
+								UavEndTime = Time.unscaledTime + 5f;
+								LastPickupToast = "ĐÃ KÍCH HOẠT UAV QUÉT ĐỊCH (5s)";
+							}
+							else if (bkind == "shield") LastPickupToast = "ĐÃ NHẶT KHIÊN +" + added;
+							else if (bkind == "medkit") LastPickupToast = "ĐÃ HỒI MÁU +" + added;
+							else LastPickupToast = "ĐÃ NHẶT ĐẠN +" + added;
+							LastPickupToastAt = Time.unscaledTime;
+						}
 					} break;
 					case NetProtocol.ShotResult: OnNet?.Invoke(m.Type, m); return; // high-frequency: skip OnChanged
 					case NetProtocol.HealthUpdate: {
@@ -418,7 +516,7 @@ namespace ShootAR.Phantom
 						string kname = Json.GetString(p, "killerName", "?");
 						LanPlayer v = GetPlayer(victim);
 						if (v != null) { v.Alive = false; v.RespawnIn = Json.GetFloat(p, "respawnIn", RespawnSec); }
-						LastElimSummary = kname + "  ⟶  " + vname + (Json.GetBool(p, "headshot", false) ? "  [HEADSHOT]" : "");
+						LastElimSummary = kname + "  ⟶  " + vname + (Json.GetBool(p, "headshot", false) ? "  [BẮN ĐẦU]" : "");
 						LastElimAt = Time.unscaledTime;
 						if (Json.GetString(p, "killerId", "") == SelfId) PhantomAudio.PlayAux("kill_confirm", 0.85f);
 						else if (victim == SelfId) PhantomAudio.PlayAux("player_down", 0.85f);
@@ -529,6 +627,7 @@ namespace ShootAR.Phantom
 				if (d.ContainsKey("health")) lp.Health = Json.GetFloat(d, "health", lp.Health);
 				if (d.ContainsKey("armor")) lp.Armor = Json.GetFloat(d, "armor", lp.Armor);
 				if (d.ContainsKey("alive")) lp.Alive = Json.GetBool(d, "alive", lp.Alive);
+				if (d.ContainsKey("height")) lp.Height = Json.GetFloat(d, "height", lp.Height);
 				Vector3 pos; if (TryVec3(d.ContainsKey("pos") ? d["pos"] : null, out pos)) lp.Pos = pos;
 				lp.Yaw = Json.GetFloat(d, "yaw", lp.Yaw);
 				lp.Pitch = Json.GetFloat(d, "pitch", lp.Pitch);
@@ -568,7 +667,7 @@ namespace ShootAR.Phantom
 			LanPlayer lp = GetPlayer(sp.Id);
 			if (lp == null) { lp = sp; players[sp.Id] = lp; return; }
 			lp.Name = sp.Name; lp.Slot = sp.Slot; lp.Team = sp.Team; lp.WeaponId = sp.WeaponId;
-			lp.Alive = sp.Alive; lp.Pos = sp.Pos; lp.Yaw = sp.Yaw; lp.Pitch = sp.Pitch;
+			lp.Alive = sp.Alive; lp.Height = sp.Height; lp.Pos = sp.Pos; lp.Yaw = sp.Yaw; lp.Pitch = sp.Pitch;
 			lp.Health = sp.Health; lp.Armor = sp.Armor; lp.Score = sp.Score; lp.Kills = sp.Kills; lp.Deaths = sp.Deaths;
 			lp.RespawnIn = sp.RespawnIn; lp.Reloading = sp.Reloading; lp.Connected = true;
 		}
@@ -580,6 +679,7 @@ namespace ShootAR.Phantom
 				Slot = Json.GetInt(d, "slot", 0), Team = Json.GetInt(d, "team", 0),
 				WeaponId = Json.GetString(d, "weaponId", WeaponCatalog.DefaultId),
 				Alive = Json.GetBool(d, "alive", true),
+				Height = Json.GetFloat(d, "height", Hitboxes.DefaultPlayerHeight),
 				Yaw = Json.GetFloat(d, "yaw", 0f), Pitch = Json.GetFloat(d, "pitch", 0f),
 				Health = Json.GetFloat(d, "hp", Json.GetFloat(d, "health", 100f)),
 				Armor = Json.GetFloat(d, "armor", 0f),
@@ -592,6 +692,43 @@ namespace ShootAR.Phantom
 			if (sp.Id.Length == 0) return null;
 			Vector3 pos; if (TryVec3(d.ContainsKey("pos") ? d["pos"] : null, out pos)) sp.Pos = pos;
 			return sp;
+		}
+
+		private void ApplyCtfScores(object o) {
+			var list = Json.AsList(o);
+			if (list == null) return;
+			for (int i = 0; i < 2 && i < list.Count; i++) CtfScores[i] = (int)Json.GetDouble(Json.Obj("v", list[i]), "v", 0);
+		}
+
+		private void ApplyFlags(List<object> list) {
+			if (list == null) return;
+			foreach (var o in list) {
+				var d = Json.AsDict(o);
+				if (d == null) continue;
+				int team = Json.GetInt(d, "team", -1);
+				if (team < 0 || team > 1) continue;
+				Vector3 p;
+				if (TryVec3(d.ContainsKey("pos") ? d["pos"] : null, out p)) Flags[team].Pos = p;
+				Flags[team].CarrierId = Json.GetString(d, "carrierId", "");
+				Flags[team].AtHome = Json.GetBool(d, "atHome", Flags[team].AtHome);
+			}
+		}
+
+		private void ApplyAmmoBoxes(List<object> list) {
+			if (list == null) return;
+			AmmoBoxes.Clear();
+			AmmoBoxKinds.Clear();
+			foreach (var o in list) {
+				var d = Json.AsDict(o);
+				if (d == null) continue;
+				string id = Json.GetString(d, "id", "");
+				string kind = Json.GetString(d, "kind", "ammo");
+				Vector3 pos;
+				if (id.Length > 0 && TryVec3(d.ContainsKey("pos") ? d["pos"] : null, out pos)) {
+					AmmoBoxes[id] = pos;
+					AmmoBoxKinds[id] = kind;
+				}
+			}
 		}
 
 		private static List<object> Arr3(Vector3 v) {

@@ -194,6 +194,38 @@ namespace ShootAR.Phantom
 			get { return PlayerPrefs.GetInt("phantom.muted", 0) == 1; }
 			set { PlayerPrefs.SetInt("phantom.muted", value ? 1 : 0); }
 		}
+		public static bool ShakeReload {
+			get { return PlayerPrefs.GetInt("phantom.shakereload", 1) == 1; }
+			set { PlayerPrefs.SetInt("phantom.shakereload", value ? 1 : 0); }
+		}
+		public static bool Compass {
+			get { return PlayerPrefs.GetInt("phantom.compass", 1) == 1; }
+			set { PlayerPrefs.SetInt("phantom.compass", value ? 1 : 0); }
+		}
+		public static bool Pdr {
+			get { return PlayerPrefs.GetInt("phantom.pdr", 1) == 1; }
+			set { PlayerPrefs.SetInt("phantom.pdr", value ? 1 : 0); }
+		}
+		public static bool Gps {
+			get { return PlayerPrefs.GetInt("phantom.gps", 0) == 1; }
+			set { PlayerPrefs.SetInt("phantom.gps", value ? 1 : 0); }
+		}
+		public static bool Torch {
+			get { return PlayerPrefs.GetInt("phantom.torch", 0) == 1; }
+			set { PlayerPrefs.SetInt("phantom.torch", value ? 1 : 0); }
+		}
+		public static bool DebugHitboxes {
+			get { return PlayerPrefs.GetInt("phantom.debughitboxes", 0) == 1; }
+			set { PlayerPrefs.SetInt("phantom.debughitboxes", value ? 1 : 0); }
+		}
+		public static bool AimAssist {
+			get { return PlayerPrefs.GetInt("phantom.aimassist", 1) == 1; }
+			set { PlayerPrefs.SetInt("phantom.aimassist", value ? 1 : 0); }
+		}
+		public static float ArAnchorYaw {
+			get { return PlayerPrefs.GetFloat("phantom.aranchoryaw", 0f); }
+			set { PlayerPrefs.SetFloat("phantom.aranchoryaw", value); }
+		}
 		public static string PlayerName {
 			get {
 				string n = PlayerPrefs.GetString("phantom.name", "");

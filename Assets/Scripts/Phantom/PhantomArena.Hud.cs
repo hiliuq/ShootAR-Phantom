@@ -15,7 +15,8 @@ namespace ShootAR.Phantom
 		private DragPad lookPad;
 		private VirtualStick stick;
 		private HoldButton fireHold;
-		private Button pauseBtn, reloadBtn, loadoutBtn;
+		private Button pauseBtn, reloadBtn, loadoutBtn, pickupBtn, calibrateBtn, anchorBtn;
+		private Text uavText;
 		private Image dmgFlash, hpFill, armorFill, reloadFill, weaponIcon;
 		private Image[] crossLines = new Image[4];
 		private RectTransform crossRoot, hitRoot, reloadBar, deathPanel;
@@ -24,6 +25,14 @@ namespace ShootAR.Phantom
 		private Text feedText, boardText, banner, bannerSub, toast, deathText, weaponName, weaponTrait, ammoText, reloadLabel;
 		private string lastCardWeapon = "";
 		private string lastLoadoutState = "";
+
+		// ---- Screen muzzle flash + mini-radar ----
+		private Image fireFlash;
+		private RectTransform radarRoot, radarSweep;
+		private Text radarLabel;
+		private readonly List<Image> radarDots = new List<Image>();
+		private Image radarSelfDot;
+		private float radarPulse;
 
 		// ---- Screen state ----
 		private bool pauseOpen, pickerOpen, resultOpen;
@@ -58,52 +67,92 @@ namespace ShootAR.Phantom
 			dmgFlash = PhantomUI.StretchImg(hud, "DamageFlash", PhantomTheme.Solid, new Color(0.85f, 0.08f, 0.06f, 0f));
 			dmgFlash.raycastTarget = false;
 
-			// ---- Vitals (top-left) ----
+			// ---- Vitals (top-left, compact) ----
 			var vit = PhantomUI.Panel(hud, "Vitals", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.86f), PhantomTheme.SurfaceLine, false, 2f);
-			PhantomUI.Place(vit, 0f, 1f, 28f, -22f, 430f, 168f);
-			var vt = PhantomUI.Label(vit, "T", "GHOST INTEGRITY", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
-			PhantomUI.Place(vt.rectTransform, 0f, 1f, 22f, -12f, 280f, 24f);
-			hpText = PhantomUI.Label(vit, "HP", "100", 36, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperRight);
-			PhantomUI.Place(hpText.rectTransform, 1f, 1f, -22f, -6f, 160f, 42f);
+			PhantomUI.Place(vit, 0f, 1f, 22f, -18f, 380f, 146f);
+			var vt = PhantomUI.Label(vit, "T", "SINH LỰC", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			PhantomUI.Place(vt.rectTransform, 0f, 1f, 18f, -10f, 220f, 22f);
+			hpText = PhantomUI.Label(vit, "HP", "100", 34, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperRight);
+			PhantomUI.Place(hpText.rectTransform, 1f, 1f, -18f, -4f, 140f, 40f);
 			Image hpImg;
 			var hpBar = PhantomUI.Bar(vit, "HpBar", PhantomTheme.AccentSoft, out hpImg);
-			PhantomUI.Place(hpBar, 0f, 1f, 22f, -50f, 386f, 28f);
+			PhantomUI.Place(hpBar, 0f, 1f, 18f, -46f, 344f, 24f);
 			hpFill = hpImg;
 			Image arImg;
 			var arBar = PhantomUI.Bar(vit, "ArBar", PhantomTheme.Yellow, out arImg);
-			PhantomUI.Place(arBar, 0f, 1f, 22f, -84f, 386f, 20f);
+			PhantomUI.Place(arBar, 0f, 1f, 18f, -76f, 344f, 18f);
 			armorFill = arImg;
-			armorText = PhantomUI.Label(vit, "Armor", "ARMOR 50", 17, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleLeft);
-			PhantomUI.Place(armorText.rectTransform, 0f, 1f, 22f, -110f, 200f, 24f);
-			statsText = PhantomUI.Label(vit, "Stats", "0 K  ·  0 D", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
-			PhantomUI.Place(statsText.rectTransform, 1f, 1f, -22f, -110f, 200f, 24f);
+			armorText = PhantomUI.Label(vit, "Armor", "GIÁP 50", 16, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+			PhantomUI.Place(armorText.rectTransform, 0f, 1f, 18f, -102f, 170f, 24f);
+			statsText = PhantomUI.Label(vit, "Stats", "0 HẠ · 0 CHẾT", 16, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
+			PhantomUI.Place(statsText.rectTransform, 1f, 1f, -18f, -102f, 180f, 24f);
 
-			// ---- Centre top: clock + mode ----
+			// ---- Centre top: clock + mode (compact) ----
 			var top = PhantomUI.Panel(hud, "TopCenter", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.86f), PhantomTheme.SurfaceLine, false, 2f);
-			PhantomUI.Place(top, 0.5f, 1f, 0f, -18f, 660f, 104f);
-			modeText = PhantomUI.Label(top, "Mode", "FREE FOR ALL", 18, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleLeft);
-			PhantomUI.Place(modeText.rectTransform, 0f, 0.5f, 20f, 14f, 200f, 26f);
-			modeText2 = PhantomUI.Label(top, "Mode2", "KILL LIMIT 15", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
-			PhantomUI.Place(modeText2.rectTransform, 0f, 0.5f, 20f, -14f, 200f, 24f);
-			timerText = PhantomUI.Label(top, "Timer", "05:00", 48, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
-			PhantomUI.Place(timerText.rectTransform, 0.5f, 0.5f, 0f, 0f, 200f, 66f);
-			scoreText = PhantomUI.Label(top, "Score", "SCORE 0", 19, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleRight);
-			PhantomUI.Place(scoreText.rectTransform, 1f, 0.5f, -20f, 14f, 210f, 26f);
-			kdText = PhantomUI.Label(top, "KD", "0 K  ·  0 D", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
-			PhantomUI.Place(kdText.rectTransform, 1f, 0.5f, -20f, -14f, 210f, 24f);
+			PhantomUI.Place(top, 0.5f, 1f, 0f, -18f, 600f, 96f);
+			modeText = PhantomUI.Label(top, "Mode", "TỰ DO", 18, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+			PhantomUI.Place(modeText.rectTransform, 0f, 0.5f, 18f, 13f, 180f, 24f);
+			modeText2 = PhantomUI.Label(top, "Mode2", "GIỚI HẠN 15", 16, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+			PhantomUI.Place(modeText2.rectTransform, 0f, 0.5f, 18f, -13f, 190f, 22f);
+			timerText = PhantomUI.Label(top, "Timer", "05:00", 44, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			PhantomUI.Place(timerText.rectTransform, 0.5f, 0.5f, 0f, 0f, 180f, 60f);
+			scoreText = PhantomUI.Label(top, "Score", "ĐIỂM 0", 18, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleRight);
+			PhantomUI.Place(scoreText.rectTransform, 1f, 0.5f, -18f, 13f, 190f, 24f);
+			kdText = PhantomUI.Label(top, "KD", "0 HẠ · 0 CHẾT", 16, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleRight);
+			PhantomUI.Place(kdText.rectTransform, 1f, 0.5f, -18f, -13f, 190f, 22f);
 
-			// ---- Pause + kill feed + standings (right / left) ----
-			pauseBtn = PhantomUI.Button(hud, "PauseBtn", "II  PAUSE", ButtonKind.Secondary, delegate { TogglePause(true); }, 22);
-			PhantomUI.Place((RectTransform)pauseBtn.transform, 1f, 1f, -28f, -22f, 176f, 64f);
-			feedText = PhantomUI.Label(hud, "KillFeed", "", 21, PhantomTheme.Text, PhantomTheme.Mono, TextAnchor.UpperRight, true);
-			PhantomUI.Place(feedText.rectTransform, 1f, 1f, -28f, -100f, 560f, 150f);
+			// ---- Pause + Quick Calibrate + UAV + Kill Feed (right) ----
+			pauseBtn = PhantomUI.Button(hud, "PauseBtn", "II TẠM DỪNG", ButtonKind.Secondary, delegate { TogglePause(true); }, 20);
+			PhantomUI.Place((RectTransform)pauseBtn.transform, 1f, 1f, -22f, -18f, 190f, 56f);
+			calibrateBtn = PhantomUI.Button(hud, "CalibrateBtn", "CÂN GÓC", ButtonKind.Cyan, delegate {
+				if (SystemInfo.supportsGyroscope) Input.gyro.enabled = gyroOn;
+				compassOffsetReady = false;
+				lastLookAt = -10f;
+				ShowToast("ĐÃ ĐỒNG BỘ HƯỚNG 0°");
+				PhantomAudio.PlayUi("ui_click");
+			}, 18);
+			PhantomUI.Place((RectTransform)calibrateBtn.transform, 1f, 1f, -218f, -18f, 138f, 56f);
+			anchorBtn = PhantomUI.Button(hud, "AnchorBtn", "GỐC AR", ButtonKind.Success, delegate { SetArAnchor(); }, 18);
+			PhantomUI.Place((RectTransform)anchorBtn.transform, 1f, 1f, -364f, -18f, 138f, 56f);
+			uavText = PhantomUI.Label(hud, "UavStatus", "", 17, PhantomTheme.Purple, PhantomTheme.Mono, TextAnchor.UpperRight, true);
+			PhantomUI.Place(uavText.rectTransform, 1f, 1f, -22f, -82f, 440f, 48f);
+			feedText = PhantomUI.Label(hud, "KillFeed", "", 20, PhantomTheme.Text, PhantomTheme.Mono, TextAnchor.UpperRight, true);
+			PhantomUI.Place(feedText.rectTransform, 1f, 1f, -22f, -134f, 520f, 140f);
 
 			var board = PhantomUI.Panel(hud, "Board", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.72f), PhantomTheme.SurfaceLine, true, 2f);
-			PhantomUI.Place(board, 0f, 1f, 28f, -202f, 430f, 226f);
-			boardText = PhantomUI.Label(board, "B", "", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft, true);
-			PhantomUI.Stretch(boardText.rectTransform, 14f, 12f, 10f, 8f);
-			pingText = PhantomUI.Label(hud, "Ping", "", 17, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.UpperLeft);
-			PhantomUI.Place(pingText.rectTransform, 0f, 1f, 32f, -436f, 420f, 22f);
+			PhantomUI.Place(board, 0f, 1f, 22f, -174f, 380f, 200f);
+			boardText = PhantomUI.Label(board, "B", "", 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft, true);
+			PhantomUI.Stretch(boardText.rectTransform, 12f, 10f, 8f, 8f);
+			pingText = PhantomUI.Label(hud, "Ping", "", 16, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			PhantomUI.Place(pingText.rectTransform, 0f, 1f, 24f, -382f, 380f, 22f);
+
+			// ---- Screen flash (muzzle) ----
+			fireFlash = PhantomUI.StretchImg(hud, "FireFlash", PhantomTheme.Solid, new Color(1f, 0.85f, 0.55f, 0f));
+			fireFlash.raycastTarget = false;
+
+			// ---- Mini-radar (supplies, teammates, enemies on UAV/reveal) ----
+			radarRoot = PhantomUI.Rect(hud, "Radar");
+			PhantomUI.Place(radarRoot, 0f, 0.5f, 24f, 4f, 178f, 178f);
+			var radarDisc = PhantomUI.Img(radarRoot, "Disc", PhantomTheme.Circle, new Color(0.025f, 0.035f, 0.055f, 0.78f));
+			PhantomUI.Stretch(radarDisc.rectTransform);
+			radarDisc.raycastTarget = false;
+			var radarInner = PhantomUI.Img(radarRoot, "InnerRing", PhantomTheme.Circle, new Color(1f, 1f, 1f, 0.055f));
+			PhantomUI.Center(radarInner.rectTransform, 0f, 0f, 118f, 118f);
+			radarInner.raycastTarget = false;
+			var radarCore = PhantomUI.Img(radarRoot, "Core", PhantomTheme.Circle, new Color(0.025f, 0.035f, 0.055f, 0.95f));
+			PhantomUI.Center(radarCore.rectTransform, 0f, 0f, 112f, 112f);
+			radarCore.raycastTarget = false;
+			radarSweep = PhantomUI.Rect(radarRoot, "Sweep");
+			PhantomUI.Center(radarSweep, 0f, 0f, 168f, 2f);
+			var sweepImg = radarSweep.gameObject.AddComponent<Image>();
+			sweepImg.sprite = PhantomTheme.Solid;
+			sweepImg.color = new Color(0.22f, 0.88f, 0.97f, 0.14f);
+			sweepImg.raycastTarget = false;
+			radarSelfDot = PhantomUI.Img(radarRoot, "Self", PhantomTheme.Circle, PhantomTheme.Yellow);
+			PhantomUI.Center(radarSelfDot.rectTransform, 0f, 0f, 13f, 13f);
+			radarSelfDot.raycastTarget = false;
+			radarLabel = PhantomUI.Label(radarRoot, "Lbl", "RA-ĐA", 13, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperCenter);
+			PhantomUI.Place(radarLabel.rectTransform, 0.5f, 1f, 0f, -4f, 160f, 18f);
 
 			// ---- Crosshair ----
 			crossRoot = PhantomUI.Rect(hud, "Crosshair");
@@ -141,53 +190,63 @@ namespace ShootAR.Phantom
 			stick.knob = knob.rectTransform;
 			stick.radius = 92f;
 
-			var hint = PhantomUI.Label(hud, "Hint", "DRAG RIGHT TO AIM  ·  STICK TO MOVE  ·  HOLD FIRE FOR AUTO", 17, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
-			PhantomUI.Place(hint.rectTransform, 0f, 0f, 314f, 42f, 620f, 26f);
+			var hint = PhantomUI.Label(hud, "Hint", "VUỐT PHẢI ĐỂ NGẮM  ·  CẦN DI CHUYỂN  ·  GIỮ NÚT BẮN", 16, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
+			PhantomUI.Place(hint.rectTransform, 0f, 0f, 314f, 34f, 640f, 24f);
 
-			// ---- Fire / reload / loadout (bottom-right) ----
+			// ---- Manual Supply Pickup Button (bottom-center, auto-shows near crate) ----
+			pickupBtn = PhantomUI.Button(hud, "PickupBtn", "NHẶT TIẾP TẾ", ButtonKind.Success, delegate {
+				if (lan != null && !string.IsNullOrEmpty(nearestBoxId)) {
+					lan.SendPickup(nearestBoxId);
+					PhantomAudio.PlayUi("ui_click");
+				}
+			}, 24);
+			PhantomUI.Place((RectTransform)pickupBtn.transform, 0.5f, 0f, 0f, 120f, 320f, 74f);
+			pickupBtn.gameObject.SetActive(false);
+
+			// ---- Fire / reload / loadout (bottom-right, compact) ----
 			var fire = PhantomUI.Panel(hud, "FireBtn", PhantomTheme.WithAlpha(PhantomTheme.Accent, 0.93f), PhantomTheme.AccentSoft, false, 3f);
-			PhantomUI.Place(fire, 1f, 0f, -28f, 24f, 188f, 188f);
-			var fireT = PhantomUI.Label(fire, "T", "FIRE", 42, Color.white, PhantomTheme.Title, TextAnchor.MiddleCenter);
-			PhantomUI.Stretch(fireT.rectTransform, 6f, 6f, 0f, 24f);
-			var fireS = PhantomUI.Label(fire, "S", "HOLD FOR AUTO", 14, PhantomTheme.WithAlpha(Color.white, 0.78f), PhantomTheme.Mono, TextAnchor.LowerCenter);
-			PhantomUI.Stretch(fireS.rectTransform, 6f, 6f, 0f, 20f);
+			PhantomUI.Place(fire, 1f, 0f, -22f, 22f, 180f, 180f);
+			var fireT = PhantomUI.Label(fire, "T", "BẮN", 40, Color.white, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			PhantomUI.Stretch(fireT.rectTransform, 6f, 6f, 0f, 22f);
+			var fireS = PhantomUI.Label(fire, "S", "GIỮ ĐỂ XẢ ĐẠN", 13, PhantomTheme.WithAlpha(Color.white, 0.82f), PhantomTheme.Mono, TextAnchor.LowerCenter);
+			PhantomUI.Stretch(fireS.rectTransform, 6f, 6f, 0f, 18f);
 			fireHold = fire.gameObject.AddComponent<HoldButton>();
 			fireHold.OnDown = delegate { PhantomAudio.PlayAux("ui_press", 0.35f); };
 
-			reloadBtn = PhantomUI.Button(hud, "ReloadBtn", "RELOAD", ButtonKind.Secondary, delegate { StartReload(); }, 24);
-			PhantomUI.Place((RectTransform)reloadBtn.transform, 1f, 0f, -226f, 24f, 152f, 82f);
-			loadoutBtn = PhantomUI.Button(hud, "LoadoutBtn", "LOADOUT", ButtonKind.Cyan, delegate { OpenPicker(); }, 21);
-			PhantomUI.Place((RectTransform)loadoutBtn.transform, 1f, 0f, -226f, 116f, 152f, 70f);
+			reloadBtn = PhantomUI.Button(hud, "ReloadBtn", "NẠP ĐẠN", ButtonKind.Secondary, delegate { StartReload(); }, 22);
+			PhantomUI.Place((RectTransform)reloadBtn.transform, 1f, 0f, -214f, 22f, 148f, 80f);
+			loadoutBtn = PhantomUI.Button(hud, "LoadoutBtn", "VŨ KHÍ", ButtonKind.Cyan, delegate { OpenPicker(); }, 20);
+			PhantomUI.Place((RectTransform)loadoutBtn.transform, 1f, 0f, -214f, 110f, 148f, 70f);
 
-			// ---- Weapon card ----
+			// ---- Weapon card (compact) ----
 			var card = PhantomUI.Panel(hud, "WeaponCard", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.9f), PhantomTheme.SurfaceLine, false, 2f);
-			PhantomUI.Place(card, 1f, 0f, -28f, 224f, 520f, 162f);
+			PhantomUI.Place(card, 1f, 0f, -22f, 212f, 470f, 142f);
 			weaponIcon = PhantomUI.Img(card, "Icon", null, Color.white);
-			PhantomUI.Place(weaponIcon.rectTransform, 0f, 0.5f, 14f, 4f, 116f, 116f);
+			PhantomUI.Place(weaponIcon.rectTransform, 0f, 0.5f, 12f, 2f, 102f, 102f);
 			weaponIcon.preserveAspect = true;
-			weaponName = PhantomUI.Label(card, "Name", "", 27, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.LowerLeft);
-			PhantomUI.Place(weaponName.rectTransform, 0f, 0.5f, 140f, 26f, 240f, 36f);
-			weaponTrait = PhantomUI.Label(card, "Trait", "", 16, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
-			PhantomUI.Place(weaponTrait.rectTransform, 0f, 0.5f, 140f, -10f, 250f, 24f);
-			ammoText = PhantomUI.Label(card, "Ammo", "0 / 0", 38, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.LowerRight);
-			PhantomUI.Place(ammoText.rectTransform, 1f, 0.5f, -18f, 22f, 200f, 50f);
-			reloadLabel = PhantomUI.Label(card, "ReloadLabel", "ARMED", 16, PhantomTheme.Green, PhantomTheme.Mono, TextAnchor.UpperRight);
-			PhantomUI.Place(reloadLabel.rectTransform, 1f, 0.5f, -18f, -24f, 200f, 24f);
+			weaponName = PhantomUI.Label(card, "Name", "", 24, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.LowerLeft);
+			PhantomUI.Place(weaponName.rectTransform, 0f, 0.5f, 124f, 22f, 210f, 34f);
+			weaponTrait = PhantomUI.Label(card, "Trait", "", 15, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			PhantomUI.Place(weaponTrait.rectTransform, 0f, 0.5f, 124f, -12f, 220f, 22f);
+			ammoText = PhantomUI.Label(card, "Ammo", "0 / 0", 36, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.LowerRight);
+			PhantomUI.Place(ammoText.rectTransform, 1f, 0.5f, -16f, 20f, 180f, 46f);
+			reloadLabel = PhantomUI.Label(card, "ReloadLabel", "SẴN SÀNG", 15, PhantomTheme.Green, PhantomTheme.Mono, TextAnchor.UpperRight);
+			PhantomUI.Place(reloadLabel.rectTransform, 1f, 0.5f, -16f, -20f, 180f, 22f);
 			Image rf;
 			reloadBar = PhantomUI.Bar(card, "ReloadBar", PhantomTheme.Yellow, out rf);
-			PhantomUI.Place(reloadBar, 1f, 0f, -18f, 12f, 180f, 14f);
+			PhantomUI.Place(reloadBar, 1f, 0f, -16f, 10f, 168f, 12f);
 			reloadFill = rf;
 			reloadBar.gameObject.SetActive(false);
 
 			// ---- Death panel ----
 			deathPanel = PhantomUI.Panel(hud, "DeathPanel", PhantomTheme.WithAlpha(PhantomTheme.Hex("1B0C0D"), 0.92f), PhantomTheme.Danger, false, 2f);
-			PhantomUI.Center(deathPanel, 0f, 40f, 760f, 200f);
-			var dt = PhantomUI.Label(deathPanel, "T", "ELIMINATED", 56, PhantomTheme.Danger, PhantomTheme.Title, TextAnchor.MiddleCenter);
-			PhantomUI.Place(dt.rectTransform, 0.5f, 1f, 0f, -14f, 720f, 68f);
-			deathText = PhantomUI.Label(deathPanel, "D", "", 23, PhantomTheme.Text, PhantomTheme.Body, TextAnchor.MiddleCenter, true);
-			PhantomUI.Place(deathText.rectTransform, 0.5f, 0.5f, 0f, -28f, 710f, 84f);
-			var dh = PhantomUI.Label(deathPanel, "H", "LOADOUT CAN BE CHANGED WHILE WAITING", 16, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerCenter);
-			PhantomUI.Place(dh.rectTransform, 0.5f, 0f, 0f, 12f, 700f, 22f);
+			PhantomUI.Center(deathPanel, 0f, 40f, 740f, 196f);
+			var dt = PhantomUI.Label(deathPanel, "T", "BẠN ĐÃ BỊ HẠ", 52, PhantomTheme.Danger, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			PhantomUI.Place(dt.rectTransform, 0.5f, 1f, 0f, -14f, 700f, 64f);
+			deathText = PhantomUI.Label(deathPanel, "D", "", 22, PhantomTheme.Text, PhantomTheme.Body, TextAnchor.MiddleCenter, true);
+			PhantomUI.Place(deathText.rectTransform, 0.5f, 0.5f, 0f, -24f, 690f, 80f);
+			var dh = PhantomUI.Label(deathPanel, "H", "CÓ THỂ ĐỔI VŨ KHÍ KHI CHỜ HỒI SINH", 16, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerCenter);
+			PhantomUI.Place(dh.rectTransform, 0.5f, 0f, 0f, 12f, 680f, 22f);
 			deathPanel.gameObject.SetActive(false);
 
 			// ---- Banner ----
@@ -233,14 +292,14 @@ namespace ShootAR.Phantom
 			if (lan.Phase == "closed" || (lan.Phase == "idle" && lan.Role == "idle")) {
 				leaving = true;
 				PhantomMainMenu.PendingScreen = "";
-				string note = !string.IsNullOrEmpty(lan.StatusLine) ? lan.StatusLine : "Disconnected from the host.";
+				string note = !string.IsNullOrEmpty(lan.StatusLine) ? lan.StatusLine : "Mất kết nối với chủ phòng.";
 				PhantomMainMenu.PendingNotice = note;
 				SceneManager.LoadScene(0);
 				return;
 			}
 			if (lan.Phase == "error" && lan.Role != "client") {
 				leaving = true;
-				PhantomMainMenu.PendingNotice = string.IsNullOrEmpty(lan.LastError) ? "Connection lost." : lan.LastError;
+				PhantomMainMenu.PendingNotice = string.IsNullOrEmpty(lan.LastError) ? "Đã mất kết nối." : lan.LastError;
 				SceneManager.LoadScene(0);
 				return;
 			}
@@ -278,8 +337,10 @@ namespace ShootAR.Phantom
 					yaw += -rate.y * dt * gyroGain * sens;
 					pitch += rate.x * dt * gyroGain * sens;
 				}
+				if (Mathf.Abs(lookDx) > 0.02f || Mathf.Abs(lookDy) > 0.02f) lastLookAt = now;
 				pitch = Mathf.Clamp(pitch, -82f, 82f);
 				if (yaw > 360f) yaw -= 360f; else if (yaw < -360f) yaw += 360f;
+				UpdateCompass(dt, canPlay && !movingNow);
 
 				Vector2 mv = stickV + new Vector2(kx, ky);
 				if (mv.sqrMagnitude > 1f) mv.Normalize();
@@ -312,6 +373,9 @@ namespace ShootAR.Phantom
 				if (fireHold != null) fireHold.ConsumePulse();
 			}
 
+			UpdateTracking(dt, alive && posInit);
+			UpdateGps(dt, canPlay);
+
 			// ---- Pose upload (also while standing still / paused so the host keeps us fresh) ----
 			if (alive && posInit) {
 				poseTimer -= dt;
@@ -335,28 +399,98 @@ namespace ShootAR.Phantom
 			hpText.text = Mathf.CeilToInt(Mathf.Max(0f, hp)).ToString();
 			PhantomUI.SetBar(hpFill, hp / 100f);
 			if (hpFill != null) hpFill.color = hp <= 25f ? PhantomTheme.Danger : (hp <= 50f ? PhantomTheme.Yellow : PhantomTheme.AccentSoft);
-			armorText.text = "ARMOR " + Mathf.CeilToInt(Mathf.Max(0f, armor));
-			PhantomUI.SetBar(armorFill, Mathf.Clamp01(armor / 50f));
-			statsText.text = (self != null ? self.Kills : 0) + " K  ·  " + (self != null ? self.Deaths : 0) + " D";
+			armorText.text = "GIÁP " + Mathf.CeilToInt(Mathf.Max(0f, armor));
+			PhantomUI.SetBar(armorFill, Mathf.Clamp01(armor / 100f));
+			statsText.text = (self != null ? self.Kills : 0) + " HẠ · " + (self != null ? self.Deaths : 0) + " CHẾT";
 
 			// Clock + top bar.
 			int secs = Mathf.CeilToInt(Mathf.Max(0f, timeLeft));
 			timerText.text = (secs / 60).ToString("00") + ":" + (secs % 60).ToString("00");
 			timerText.color = (timeLeft <= 15f && lan.Phase == "playing") ? PhantomTheme.Danger : PhantomTheme.Text;
-			modeText.text = lan.Mode == "tdm" ? "TEAM DEATHMATCH" : "FREE FOR ALL";
-			modeText2.text = "KILL LIMIT " + lan.KillLimit + "  ·  " + lan.PlayerCount + " GHOSTS";
-			scoreText.text = "SCORE " + (self != null ? self.Score : 0);
-			kdText.text = (self != null ? self.Kills : 0) + " K  ·  " + (self != null ? self.Deaths : 0) + " D";
-			pingText.text = "RTT " + lan.RttMs + "ms  ·  " + lan.SnapshotHz + " Hz" + (PhantomSettings.LowEnd ? "  ·  LOW-END" : "") + "  ·  " + lan.RoomCode;
+			modeText.text = lan.Mode == "tdm" ? "ĐẤU ĐỘI" : (lan.Mode == "ctf" ? "CƯỚP CỜ" : (lan.Mode == "infection" ? "NHIỄM" : "TỰ DO"));
+			modeText.color = lan.Mode == "infection" ? PhantomTheme.Danger : (lan.Mode == "ctf" ? PhantomTheme.Yellow : PhantomTheme.Cyan);
+			if (lan.Mode == "ctf") {
+				modeText2.text = "ĐIỂM " + lan.CtfScores[0] + " - " + lan.CtfScores[1] + " · MỤC TIÊU " + lan.CaptureLimit;
+				modeText2.color = PhantomTheme.Yellow;
+			}
+			else if (lan.Mode == "infection") {
+				bool infectedSelf = self != null && self.Team == 1;
+				int survivors = 0;
+				foreach (var op in lan.Players) if (op.Team == 0) survivors++;
+				modeText2.text = (infectedSelf ? "BẠN LÀ NHIỄM · LÂY LAN" : "SINH TỒN · CÒN " + survivors + " NGƯỜI");
+				modeText2.color = infectedSelf ? PhantomTheme.Danger : PhantomTheme.Green;
+			}
+			else {
+				modeText2.text = "GIỚI HẠN " + lan.KillLimit + " · " + lan.PlayerCount + " NGƯỜI";
+				modeText2.color = PhantomTheme.Dim;
+			}
+			scoreText.text = lan.Mode == "ctf"
+				? ("CỜ " + lan.CtfScores[0] + " - " + lan.CtfScores[1])
+				: (lan.Mode == "infection" ? (self != null && self.Team == 1 ? "PHE NHIỄM" : "PHE SỐNG SÓT") : ("ĐIỂM " + (self != null ? self.Score : 0)));
+			kdText.text = (self != null ? self.Kills : 0) + " HẠ · " + (self != null ? self.Deaths : 0) + " CHẾT";
+			pingText.text = "PING " + lan.RttMs + "ms · " + lan.SnapshotHz + " Hz" + (PhantomSettings.LowEnd ? " · NHẸ" : "") + " · " + lan.RoomCode;
+
+			// Screen muzzle flash.
+			if (fireFlash != null) {
+				float ft = 1f - (now - fireFlashAt) / 0.085f;
+				fireFlash.color = new Color(1f, 0.84f, 0.48f, ft > 0f ? Mathf.Clamp01(ft) * 0.22f : 0f);
+			}
+
+			// Manual supply pickup button.
+			bool showPickup = alive && !overlayBlocksPlay && !string.IsNullOrEmpty(nearestBoxId) && nearestBoxDist <= LanServerCore.PickupButtonRadius;
+			if (pickupBtn != null) {
+				if (pickupBtn.gameObject.activeSelf != showPickup) pickupBtn.gameObject.SetActive(showPickup);
+				if (showPickup) {
+					string lbl = "NHẶT ĐẠN";
+					if (nearestBoxKind == "shield") lbl = "NHẶT KHIÊN";
+					else if (nearestBoxKind == "medkit") lbl = "NHẶT MÁU";
+					else if (nearestBoxKind == "uav") lbl = "KÍCH HOẠT UAV";
+					PhantomUI.SetButtonLabel(pickupBtn, lbl + " (" + nearestBoxDist.ToString("0.0") + "m)");
+				}
+			}
+
+			// UAV status ping text.
+			if (uavText != null) {
+				float uavLeft = lan.UavEndTime - now;
+				if (uavLeft > 0f) {
+					var ub = new System.Text.StringBuilder();
+					ub.Append("<color=#C678FF>UAV " + Mathf.CeilToInt(uavLeft) + "s</color>");
+					foreach (var op in lan.Players) {
+						if (op.Id == lan.SelfId || !op.Alive) continue;
+						Vector3 rel = op.Pos - pos;
+						float dist = Mathf.Sqrt(rel.x * rel.x + rel.z * rel.z);
+						float bear = Mathf.DeltaAngle(yaw, Mathf.Atan2(rel.x, rel.z) * Mathf.Rad2Deg);
+						string dirTxt = Mathf.Abs(bear) < 35f ? "TRƯỚC" : (Mathf.Abs(bear) > 145f ? "SAU" : (bear > 0f ? "PHẢI" : "TRÁI"));
+						ub.Append("  ·  ").Append(op.Name).Append(" ").Append(dirTxt).Append(" ").Append(Mathf.RoundToInt(dist)).Append("m");
+					}
+					uavText.text = ub.ToString();
+				}
+				else uavText.text = "";
+			}
+
+			// Soft reticle target detection (non-ARCore aiming aid).
+			reticleOnTarget = false;
+			if (alive && camT != null && lan.PlayerCount > 1) {
+				var tgts = new List<PlayerTarget>();
+				foreach (var op in lan.Players) {
+					if (op.Id == lan.SelfId || !op.Alive) continue;
+					if ((lan.Mode == "tdm" || lan.Mode == "ctf" || lan.Mode == "infection") && !lan.FriendlyFire && self != null && op.Team == self.Team) continue;
+					tgts.Add(new PlayerTarget { PlayerId = op.Id, Pos = new Vec3(op.Pos.x, op.Pos.y, op.Pos.z), YawDeg = op.Yaw, Height = op.Height });
+				}
+				TargetHit th;
+				Vec3 rOrig = new Vec3(camT.position.x, camT.position.y, camT.position.z);
+				Vec3 rDir = new Vec3(camT.forward.x, camT.forward.y, camT.forward.z);
+				reticleOnTarget = Hitboxes.RaycastTargets(rOrig, rDir, tgts, 60f, lan.SelfId, out th);
+			}
 
 			// Weapon card.
 			if (spec != null) {
 				if (lastCardWeapon != curWeapon) {
 					lastCardWeapon = curWeapon;
 					weaponName.text = spec.Name.ToUpperInvariant();
-					string trait = spec.Category.ToUpperInvariant() + "  ·  " + PhantomUI.FireModeLabel(spec);
-					if (spec.Pellets > 1) trait += "  ·  " + spec.Pellets + " PELLETS";
-					if (spec.IsBurst) trait += "  ·  " + spec.BurstCount + "-ROUND";
+					string trait = PhantomUI.CategoryLabel(spec.Category) + "  ·  " + PhantomUI.FireModeLabel(spec);
+					if (spec.Pellets > 1) trait += "  ·  " + spec.Pellets + " VIÊN";
+					if (spec.IsBurst) trait += "  ·  LOẠT " + spec.BurstCount;
 					weaponTrait.text = trait;
 					Sprite sp = PhantomTheme.WeaponSprite(spec.Id);
 					if (weaponIcon != null) { weaponIcon.sprite = sp; weaponIcon.enabled = sp != null; }
@@ -369,31 +503,33 @@ namespace ShootAR.Phantom
 				if (rel) {
 					float total = reloadTotal + 0.12f;
 					PhantomUI.SetBar(reloadFill, 1f - Mathf.Clamp01((reloadEnd - Time.unscaledTime) / Mathf.Max(0.01f, total)));
-					reloadLabel.text = "RELOADING " + Mathf.Max(0f, reloadEnd - Time.unscaledTime).ToString("0.0") + "s";
+					reloadLabel.text = "ĐANG NẠP " + Mathf.Max(0f, reloadEnd - Time.unscaledTime).ToString("0.0") + "s";
 					reloadLabel.color = PhantomTheme.Yellow;
 				}
 				else if (visMag <= 0) {
-					reloadLabel.text = visReserve > 0 ? "EMPTY — RELOAD" : "NO AMMO";
+					reloadLabel.text = visReserve > 0 ? "HẾT ĐẠN — NẠP NGAY" : "KHÔNG CÒN ĐẠN";
 					reloadLabel.color = PhantomTheme.Danger;
 				}
 				else if (visMag <= lowMark) {
-					reloadLabel.text = "LOW AMMO";
+					reloadLabel.text = "SẮP HẾT ĐẠN";
 					reloadLabel.color = PhantomTheme.Yellow;
 				}
 				else {
-					reloadLabel.text = "ARMED";
+					reloadLabel.text = "SẴN SÀNG";
 					reloadLabel.color = PhantomTheme.Green;
 				}
 				reloadBtn.interactable = alive && !reloading;
 			}
 
-			// Crosshair spread.
+			// Crosshair spread + soft reticle target tint.
 			float gap = 8f + (spec != null ? spec.SpreadDeg * 6f : 0f) + (movingNow ? 4f : 0f) + (reloading ? 10f : 0f);
+			Color retCol = reticleOnTarget ? PhantomTheme.Danger : (AimAssistStrength > 0.28f ? PhantomTheme.Yellow : new Color(1f, 1f, 1f, 0.9f));
 			if (crossLines[0] != null) {
 				crossLines[0].rectTransform.anchoredPosition = new Vector2(0f, gap);
 				crossLines[1].rectTransform.anchoredPosition = new Vector2(0f, -gap);
 				crossLines[2].rectTransform.anchoredPosition = new Vector2(-gap, 0f);
 				crossLines[3].rectTransform.anchoredPosition = new Vector2(gap, 0f);
+				for (int i = 0; i < 4; i++) if (crossLines[i] != null) crossLines[i].color = retCol;
 			}
 			if (crossRoot != null) crossRoot.gameObject.SetActive(alive || !overlayBlocksPlay);
 
@@ -423,13 +559,15 @@ namespace ShootAR.Phantom
 			bool showDeath = !alive && lan.Phase == "playing" && self != null && !overlayBlocksPlay;
 			if (deathPanel.gameObject.activeSelf != showDeath) deathPanel.gameObject.SetActive(showDeath);
 			if (showDeath) {
-				string by = string.IsNullOrEmpty(deathKillerText) ? "KILLED IN ACTION" : ("KILLED BY  " + deathKillerText.ToUpperInvariant());
-				deathText.text = by + "\n<color=#FF645F>RESPAWNING IN " + Mathf.Max(0f, self.RespawnIn).ToString("0.0") + "s</color>";
+				string by = string.IsNullOrEmpty(deathKillerText) ? "BỊ HẠ GỤC" : ("BỊ HẠ BỞI  " + deathKillerText.ToUpperInvariant());
+				deathText.text = by + "\n<color=#FF645F>HỒI SINH SAU " + Mathf.Max(0f, self.RespawnIn).ToString("0.0") + "s</color>";
 			}
 
 			// Banner / toast lifetimes.
 			if (bannerUntil > 0f && now >= bannerUntil) { bannerUntil = 0f; banner.text = ""; bannerSub.text = ""; }
 			if (toastUntil > 0f && now >= toastUntil) { toastUntil = 0f; toast.text = ""; }
+
+			UpdateRadar(now);
 
 			// Kill feed + standings (refreshed at 4 Hz or when dirty).
 			if (feedDirty || now >= boardAt) {
@@ -458,13 +596,72 @@ namespace ShootAR.Phantom
 				return c != 0 ? c : b.Score.CompareTo(a.Score);
 			});
 			var standingsSb = new System.Text.StringBuilder();
-			standingsSb.Append("<color=#38E0F8>STANDINGS</color>  K / D   PTS\n");
+			standingsSb.Append("<color=#38E0F8>BẢNG XẾP HẠNG</color>  H/C   ĐIỂM\n");
 			for (int i = 0; i < list.Count && i < 8; i++) {
 				LanPlayer p = list[i];
 				string nm = p.Id == lan.SelfId ? "<color=#EAC836>" + Fit(p.Name, 12) + "</color>" : Fit(p.Name, 12);
 				standingsSb.Append(nm).Append(' ').Append(p.Kills.ToString().PadLeft(2)).Append('/').Append(p.Deaths.ToString().PadLeft(2)).Append("  ").Append(p.Score.ToString().PadLeft(4)).Append('\n');
 			}
 			boardText.text = standingsSb.ToString();
+		}
+
+		private Image RadarDot(int index) {
+			while (radarDots.Count <= index) {
+				var img = PhantomUI.Img(radarRoot, "Dot" + radarDots.Count, PhantomTheme.Circle, Color.white);
+				PhantomUI.Center(img.rectTransform, 0f, 0f, 10f, 10f);
+				img.raycastTarget = false;
+				radarDots.Add(img);
+			}
+			return radarDots[index];
+		}
+
+		private void PlaceRadarContact(int index, float relX, float relZ, Color color, float size) {
+			const float range = 16f;
+			const float radius = 72f;
+			float yr = yaw * Mathf.Deg2Rad;
+			float right = relX * Mathf.Cos(yr) - relZ * Mathf.Sin(yr);
+			float fwd = relX * Mathf.Sin(yr) + relZ * Mathf.Cos(yr);
+			float px = right / range * radius;
+			float py = fwd / range * radius;
+			float len = Mathf.Sqrt(px * px + py * py);
+			if (len > radius) { px *= radius / len; py *= radius / len; }
+			Image dot = RadarDot(index);
+			dot.gameObject.SetActive(true);
+			dot.color = color;
+			dot.rectTransform.sizeDelta = new Vector2(size, size);
+			dot.rectTransform.anchoredPosition = new Vector2(px, py);
+		}
+
+		private void UpdateRadar(float now) {
+			if (radarRoot == null || lan == null) return;
+			int used = 0;
+			LanPlayer self = lan.Self;
+			bool uav = lan.UavEndTime > now;
+			bool reveal = uav || (now - lastEnemyRevealAt < 2.2f);
+			bool teamMode = lan.Mode == "tdm" || lan.Mode == "ctf" || lan.Mode == "infection";
+			List<LanPlayer> list = lan.Players;
+			for (int i = 0; i < list.Count; i++) {
+				LanPlayer p = list[i];
+				if (p.Id == lan.SelfId || !p.Alive) continue;
+				bool friendly = teamMode && self != null && p.Team == self.Team;
+				if (!friendly && !reveal && lan.Mode != "infection") continue;
+				float rx = p.Pos.x - pos.x, rz = p.Pos.z - pos.z;
+				Color c = friendly ? PhantomTheme.Green : PhantomTheme.Danger;
+				PlaceRadarContact(used++, rx, rz, c, friendly ? 9f : 11f);
+			}
+			foreach (var kv in lan.AmmoBoxes) {
+				if (used >= 20) break;
+				string kind;
+				if (!lan.AmmoBoxKinds.TryGetValue(kv.Key, out kind)) kind = "ammo";
+				Color c = kind == "shield" ? PhantomTheme.Cyan : (kind == "medkit" ? PhantomTheme.Green : (kind == "uav" ? PhantomTheme.Purple : PhantomTheme.Yellow));
+				PlaceRadarContact(used++, kv.Value.x - pos.x, kv.Value.z - pos.z, c, 8f);
+			}
+			for (int i = used; i < radarDots.Count; i++) radarDots[i].gameObject.SetActive(false);
+			if (radarSweep != null) radarSweep.localEulerAngles = new Vector3(0f, 0f, -now * 110f);
+			if (radarLabel != null) {
+				radarLabel.text = uav ? "UAV QUÉT" : "RA-ĐA";
+				radarLabel.color = uav ? PhantomTheme.Purple : PhantomTheme.Dim;
+			}
 		}
 
 		private static string Fit(string s, int width) {
@@ -502,7 +699,7 @@ namespace ShootAR.Phantom
 		private void FlashDamage() { dmgAt = Time.unscaledTime; }
 
 		private void PushFeed(string killer, string victim, bool headshot, bool selfKill) {
-			string line = killer + "  ⟶  " + victim + (headshot ? "  [HS]" : "");
+			string line = killer + "  ⟶  " + victim + (headshot ? "  [ĐẦU]" : "");
 			string colored = selfKill ? "<color=#EAC836>▸ " + line + "</color>" : line;
 			feed.Insert(0, new FeedEntry { line = colored, until = Time.unscaledTime + 7f });
 			while (feed.Count > 5) feed.RemoveAt(feed.Count - 1);
