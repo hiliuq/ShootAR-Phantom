@@ -577,7 +577,7 @@ namespace ShootAR.Phantom
 					GL.Color(col);
 					Vector3 c = feet + rot * (new Vector3(h.Center.X, h.Center.Y, h.Center.Z) * sc);
 					if (h.IsSphere) DrawDebugSphere(c, h.HalfExtents.X * sc, rot);
-					else DrawDebugBox(c, (Vector3)h.HalfExtents * sc, rot);
+					else DrawDebugBox(c, new Vector3(h.HalfExtents.X, h.HalfExtents.Y, h.HalfExtents.Z) * sc, rot);
 				}
 			}
 			GL.End();
