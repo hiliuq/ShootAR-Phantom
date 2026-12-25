@@ -349,10 +349,10 @@ namespace ShootAR.Phantom
 			// Subtle PHANTOM ghost watermark from PHANTOM.mhtml
 			Sprite ghostWm = PhantomTheme.PhantomLogo;
 			if (ghostWm != null) {
-				var wm = PhantomUI.Img(content, "PhWatermark", ghostWm, new Color(1f, 1f, 1f, 0.03f));
-				PhantomUI.Place(wm.rectTransform, 0.5f, 0.5f, 140, 20, 680, 680);
-				wm.preserveAspect = true;
-				wm.raycastTarget = false;
+				var ghostBg = PhantomUI.Img(content, "PhWatermark", ghostWm, new Color(1f, 1f, 1f, 0.03f));
+				PhantomUI.Place(ghostBg.rectTransform, 0.5f, 0.5f, 140, 20, 680, 680);
+				ghostBg.preserveAspect = true;
+				ghostBg.raycastTarget = false;
 			}
 
 			// Left brand block
