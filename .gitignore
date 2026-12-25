@@ -659,3 +659,5 @@ release.keystore
 build/
 *.log
 Tools/__pycache__/
+Assets/Resources/LightWarsPrivate/
+Assets/Resources/LightWarsPrivate.meta

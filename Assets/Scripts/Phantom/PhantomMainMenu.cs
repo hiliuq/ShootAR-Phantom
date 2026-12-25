@@ -214,6 +214,7 @@ namespace ShootAR.Phantom
 			rebuilding = true;
 			PhantomUI.DestroyChildren(content);
 			switch (screen) {
+				case "gate": BuildPhantomGate(); break;
 				case "home": BuildHome(); break;
 				case "lan": BuildLan(); break;
 				case "lobby": BuildLobby(); break;
@@ -265,14 +266,100 @@ namespace ShootAR.Phantom
 		}
 
 		// ==================================================================
+		// PHANTOM GATE (100% clone of PHANTOM.mhtml access-key screen)
+		// ==================================================================
+		private string gateKey = "PHTM-DEMO-0000-0001";
+		private void BuildPhantomGate() {
+			var bg = PhantomUI.StretchImg(content, "PhBg", PhantomTheme.Solid, PhantomTheme.PhBg);
+			bg.raycastTarget = false;
+
+			// Top status banner (from ph-banner)
+			var ban = PhantomUI.Panel(content, "PhBanner", PhantomTheme.PhSurface2, PhantomTheme.PhLine2, true, 1f);
+			PhantomUI.Place(ban, 0.5f, 1, 0, -18, 920, 44);
+			var banTxt = PhantomUI.Label(ban, "T", "!   PHANTOM BY NULLDASH  ·  CHẾ ĐỘ AR OFFLINE / LAN SẴN SÀNG", 18, PhantomTheme.PhWarn, PhantomTheme.Mono, TextAnchor.MiddleCenter);
+			PhantomUI.Stretch(banTxt.rectTransform, 16, 16, 0, 0);
+
+			// Top-right language pill
+			var langBtn = PhantomUI.Button(content, "PhLang", "VI / EN", ButtonKind.Ghost, delegate {
+				PhantomAudio.PlayUi("ui_click");
+			}, 17);
+			PhantomUI.Place((RectTransform)langBtn.transform, 1, 1, -40, -18, 128, 44);
+
+			Sprite ghost = PhantomTheme.PhantomLogo ?? PhantomTheme.ImageSprite("UI/logo");
+			if (ghost != null) {
+				// Subtle large watermark behind center
+				var wm = PhantomUI.Img(content, "PhWatermark", ghost, new Color(1f, 1f, 1f, 0.035f));
+				PhantomUI.Place(wm.rectTransform, 0.5f, 0.5f, 0, 40, 620, 620);
+				wm.preserveAspect = true;
+				wm.raycastTarget = false;
+
+				// Center glowing ghost logo
+				var glow = PhantomUI.Img(content, "PhGlow", PhantomTheme.Glow, new Color(1f, 1f, 1f, 0.14f));
+				PhantomUI.Place(glow.rectTransform, 0.5f, 0.5f, 0, 185, 320, 320);
+				glow.raycastTarget = false;
+
+				var logo = PhantomUI.Img(content, "PhLogo", ghost, PhantomTheme.PhAccent);
+				PhantomUI.Place(logo.rectTransform, 0.5f, 0.5f, 0, 185, 190, 190);
+				logo.preserveAspect = true;
+				logo.raycastTarget = false;
+			}
+
+			var wordmark = PhantomUI.Label(content, "PhWordmark", "P H A N T O M", 56, PhantomTheme.PhAccent, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			PhantomUI.Place(wordmark.rectTransform, 0.5f, 0.5f, 0, 52, 700, 64);
+			var sub = PhantomUI.Label(content, "PhTag", "NO ACCOUNT. NO PASSWORD. JUST YOUR KEY.", 18, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.MiddleCenter);
+			PhantomUI.Place(sub.rectTransform, 0.5f, 0.5f, 0, 4, 720, 30);
+
+			// Access key form
+			var lbl = PhantomUI.Label(content, "PhKeyLabel", "■  ACCESS KEY", 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+			PhantomUI.Place(lbl.rectTransform, 0.5f, 0.5f, -150, -68, 360, 28);
+
+			var keyPanel = PhantomUI.Panel(content, "PhKeyBox", PhantomTheme.PhSurface1, PhantomTheme.PhLine3, true, 2f);
+			PhantomUI.Place(keyPanel, 0.5f, 0.5f, 0, -118, 660, 66);
+			var keyText = PhantomUI.Input(keyPanel, "PhKeyInput", gateKey, "PHTM-XXXX-XXXX-XXXX", 22);
+			keyText.onValueChanged.AddListener(delegate(string v) { gateKey = v; });
+			PhantomUI.Place((RectTransform)keyText.transform, 0, 0.5f, 16, 0, 490, 52);
+
+			var pasteBtn = PhantomUI.Button(keyPanel, "PhPaste", "PASTE", ButtonKind.Secondary, delegate {
+				if (!string.IsNullOrEmpty(GUIUtility.systemCopyBuffer)) {
+					gateKey = GUIUtility.systemCopyBuffer.Trim().ToUpperInvariant();
+					keyText.text = gateKey;
+				}
+				PhantomAudio.PlayUi("ui_click");
+			}, 18);
+			PhantomUI.Place((RectTransform)pasteBtn.transform, 1, 0.5f, -12, 0, 126, 46);
+
+			var unlockBtn = PhantomUI.Button(content, "PhUnlock", "UNLOCK", ButtonKind.Primary, delegate {
+				PlayerPrefs.SetInt("phantom.gateUnlocked", 1);
+				PlayerPrefs.Save();
+				PhantomAudio.PlayAux("ui_press", 0.7f);
+				Switch("home");
+			}, 26);
+			PhantomUI.Place((RectTransform)unlockBtn.transform, 0.5f, 0.5f, 0, -198, 660, 68);
+
+			var foot1 = PhantomUI.Label(content, "PhFoot1", "no key? contact your seller.", 18, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.MiddleCenter);
+			PhantomUI.Place(foot1.rectTransform, 0.5f, 0.5f, 0, -258, 660, 26);
+			var foot2 = PhantomUI.Label(content, "PhFoot2", "your time starts when you connect.", 16, PhantomTheme.Faint, PhantomTheme.Body, TextAnchor.MiddleCenter);
+			PhantomUI.Place(foot2.rectTransform, 0.5f, 0.5f, 0, -286, 660, 24);
+		}
+
+		// ==================================================================
 		// HOME
 		// ==================================================================
 		private void BuildHome() {
+			// Subtle PHANTOM ghost watermark from PHANTOM.mhtml
+			Sprite ghostWm = PhantomTheme.PhantomLogo;
+			if (ghostWm != null) {
+				var wm = PhantomUI.Img(content, "PhWatermark", ghostWm, new Color(1f, 1f, 1f, 0.03f));
+				PhantomUI.Place(wm.rectTransform, 0.5f, 0.5f, 140, 20, 680, 680);
+				wm.preserveAspect = true;
+				wm.raycastTarget = false;
+			}
+
 			// Left brand block
-			Sprite logo = PhantomTheme.ImageSprite("UI/logo");
+			Sprite logo = PhantomTheme.PhantomLogo ?? PhantomTheme.ImageSprite("UI/logo");
 			if (logo != null) {
-				var img = PhantomUI.Img(content, "Logo", logo, Color.white);
-				PhantomUI.Place(img.rectTransform, 0, 1, 88, -34, 320, 320);
+				var img = PhantomUI.Img(content, "Logo", logo, PhantomTheme.PhAccent);
+				PhantomUI.Place(img.rectTransform, 0, 1, 108, -56, 260, 260);
 				img.preserveAspect = true;
 			}
 			var name = PhantomUI.Label(content, "GameName", "SHOOTAR", 104, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperLeft);
@@ -309,8 +396,10 @@ namespace ShootAR.Phantom
 			var b5 = PhantomUI.Button(content, "BtnCredits", "GHI CÔNG", ButtonKind.Ghost, delegate { Switch("credits"); }, 26);
 			PhantomUI.Place((RectTransform)b5.transform, 0, 1, bx + 308, -y4, 292, 74);
 			float y5 = y4 + 86f;
-			var b6 = PhantomUI.Button(content, "BtnQuit", "THOÁT GAME", ButtonKind.Ghost, delegate { Application.Quit(); }, 24);
-			PhantomUI.Place((RectTransform)b6.transform, 0, 1, bx, -y5, bw, 64);
+			var b6 = PhantomUI.Button(content, "BtnGate", "GIAO DIỆN PHANTOM", ButtonKind.Ghost, delegate { Switch("gate"); }, 22);
+			PhantomUI.Place((RectTransform)b6.transform, 0, 1, bx, -y5, 292, 64);
+			var b7 = PhantomUI.Button(content, "BtnQuit", "THOÁT GAME", ButtonKind.Ghost, delegate { Application.Quit(); }, 22);
+			PhantomUI.Place((RectTransform)b7.transform, 0, 1, bx + 308, -y5, 292, 64);
 
 			// Right briefing card
 			var card = PhantomUI.Panel(content, "Briefing", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.92f), PhantomTheme.SurfaceLine, false, 2f);
@@ -324,12 +413,12 @@ namespace ShootAR.Phantom
 			var body = PhantomUI.Label(card, "Body",
 				"Ngắm bằng điện thoại, giữ bầy quái khỏi lõi và sống càng lâu càng tốt.\n\n" +
 				"<color=#38E0F8>ĐẤU TRƯỜNG LAN</color>  ·  Trận đấu WebSocket do máy chủ phòng quyết định. Mọi phát bắn đều được điện thoại chủ phòng kiểm tra; máy khách chỉ gửi ý định ngắm và di chuyển.\n\n" +
-				"<color=#EAC836>21 VŨ KHÍ</color>  ·  Từ súng lục bắn loạt đến súng máy hạng nặng, mỗi khẩu có độ giật, âm thanh và cách xử lý riêng.",
+				"<color=#EAC836>23 VŨ KHÍ</color>  ·  Từ súng lục bắn loạt đến súng máy hạng nặng & plasma, mỗi khẩu có độ giật, âm thanh và cách xử lý riêng.",
 				24, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperLeft, true);
 			PhantomUI.Place(body.rectTransform, 0, 1, 34, -228, 634, 250);
 
 			// Stat tiles
-			StatTile(card, 34, -494, 196, "21", "VŨ KHÍ");
+			StatTile(card, 34, -494, 196, "23", "VŨ KHÍ");
 			StatTile(card, 246, -494, 196, "2–8", "NGƯỜI CHƠI");
 			StatTile(card, 458, -494, 208, "12", "MẪU/GIÂY");
 

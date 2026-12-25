@@ -158,6 +158,14 @@ namespace ShootAR.Net
 				38f, 3.0f, 18, 72, 2.0f, 150f, 0.97f, 0.15f, 0.5f, 75f, 1, 1, 0f, "energy");
 			energy.MuzzleStyle = "energy"; energy.HitEffect = "hit_armor";
 			list.Add(energy);
+			var minigun = W("heavy_minigun", "Heavy Minigun", "LMG", "Auto",
+				19f, 16.0f, 120, 360, 4.6f, 105f, 0.64f, 2.6f, 1.1f, 45f, 1, 1, 0f, "lmg");
+			minigun.FireSound = "light_machine_gun"; minigun.FireVariants = 3; minigun.MuzzleStyle = "heavy";
+			list.Add(minigun);
+			var plasma = W("plasma_rifle", "Plasma Rifle", "Energy", "Auto",
+				30f, 7.2f, 28, 112, 2.2f, 140f, 0.93f, 0.45f, 0.85f, 68f, 1, 1, 0f, "energy");
+			plasma.FireSound = "energy_blaster"; plasma.FireVariants = 3; plasma.MuzzleStyle = "energy"; plasma.HitEffect = "hit_armor";
+			list.Add(plasma);
 
 			return list;
 		}

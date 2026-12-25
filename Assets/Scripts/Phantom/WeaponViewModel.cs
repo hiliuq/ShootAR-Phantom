@@ -135,19 +135,55 @@ namespace ShootAR.Phantom
 
 		private bool TryBuildImportedModel(WeaponSpec spec, Color body, Color accent) {
 			if (spec == null || string.IsNullOrEmpty(spec.Id)) return false;
-			Mesh mesh = LoadImportedMesh("Models/Weapons/" + spec.Id);
-			if (mesh == null) return false;
+
+			// Prefer Light Wars private models for energy/blaster/heavy or when mapped, otherwise standard imported .obj
+			Mesh mesh = null;
+			Texture2D tex = null;
+			Texture2D emissiveTex = null;
+			if (spec.Id == "energy_blaster" || spec.Id == "plasma_rifle" || spec.Id == "auto_shotgun" || spec.Id == "heavy_minigun") {
+				mesh = LoadImportedMesh("LightWarsPrivate/Models/Blaster6");
+				if (mesh != null) {
+					tex = Resources.Load<Texture2D>("LightWarsPrivate/Textures/Blaster6_albedo");
+					emissiveTex = Resources.Load<Texture2D>("LightWarsPrivate/Textures/Blaster6_emissive");
+				}
+			}
+			if (mesh == null) {
+				mesh = LoadImportedMesh("Models/Weapons/" + spec.Id);
+				if (mesh == null) mesh = LoadImportedMesh("LightWarsPrivate/Models/DefaultBlaster");
+				if (mesh == null) return false;
+				tex = Resources.Load<Texture2D>("Textures/Weapons/" + spec.Id);
+			}
 
 			var modelGo = new GameObject("ImportedWeaponMesh");
 			modelGo.transform.SetParent(pivot, false);
 			var mf = modelGo.AddComponent<MeshFilter>();
 			mf.sharedMesh = mesh;
 			var mr = modelGo.AddComponent<MeshRenderer>();
-			Texture2D tex = Resources.Load<Texture2D>("Textures/Weapons/" + spec.Id);
-			Shader texShader = tex != null ? Shader.Find("Unlit/Texture") : null;
+			Shader texShader = null;
+			if (tex != null) {
+				texShader = Shader.Find("Standard");
+				if (texShader == null) texShader = Shader.Find("Sprites/Default");
+				if (texShader == null) texShader = Shader.Find("UI/Default");
+			}
 			Material mat = new Material(texShader != null ? texShader : PhantomMaterials.Unlit);
-			if (tex != null && mat.HasProperty("_MainTex")) mat.mainTexture = tex;
-			if (mat.HasProperty("_Color")) mat.color = tex != null ? Color.white : body;
+			if (tex != null) {
+				if (mat.HasProperty("_MainTex")) mat.mainTexture = tex;
+				if (mat.HasProperty("_Color")) mat.color = Color.white;
+				if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.35f);
+				if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.55f);
+				if (mat.HasProperty("_EmissionMap") && emissiveTex != null) {
+					mat.EnableKeyword("_EMISSION");
+					mat.SetTexture("_EmissionMap", emissiveTex);
+					mat.SetColor("_EmissionColor", Color.white * 1.25f);
+				} else if (mat.HasProperty("_EmissionColor")) {
+					// Subtle self-illumination so weapons never appear pitch-black in dim rooms.
+					mat.EnableKeyword("_EMISSION");
+					mat.SetTexture("_EmissionMap", tex);
+					mat.SetColor("_EmissionColor", new Color(0.28f, 0.28f, 0.28f, 1f));
+				}
+			} else {
+				if (mat.HasProperty("_Color")) mat.color = body;
+			}
 			mr.material = mat;
 			mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 			mr.receiveShadows = false;

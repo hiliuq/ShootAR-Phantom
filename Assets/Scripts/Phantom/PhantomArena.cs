@@ -80,6 +80,10 @@ namespace ShootAR.Phantom
 		private float timeLeft;
 		private float gyroGain = 0.85f;
 		private bool gyroOn;
+		private bool gyroAttitudeReady;
+		private float gyroYawOffset;
+		private float gyroPitchOffset;
+		private Mesh cachedCrateMesh;
 
 		// ---- Weapon (client prediction, server authoritative) ----
 		private string curWeapon = "";
@@ -262,6 +266,20 @@ namespace ShootAR.Phantom
 		// ==================================================================
 		// AR Ammo Boxes (synced from server)
 		// ==================================================================
+		private Mesh LoadCrateMesh() {
+			if (cachedCrateMesh != null) return cachedCrateMesh;
+			Mesh m = Resources.Load<Mesh>("LightWarsPrivate/Models/crate");
+			if (m == null) {
+				GameObject pf = Resources.Load<GameObject>("LightWarsPrivate/Models/crate");
+				if (pf != null) {
+					var mf = pf.GetComponentInChildren<MeshFilter>(true);
+					if (mf != null) m = mf.sharedMesh;
+				}
+			}
+			cachedCrateMesh = m;
+			return m;
+		}
+
 		private GameObject BuildAmmoBoxVisual(string id, string kind, Vector3 p) {
 			var root = new GameObject("SupplyBox_" + id);
 			root.transform.SetParent(world, false);
@@ -269,15 +287,44 @@ namespace ShootAR.Phantom
 
 			Color crate = PhantomTheme.Hex("2F4B2C");
 			Color band = PhantomTheme.Yellow;
-			Color glow = PhantomTheme.Cyan;
+			Color glow = PhantomTheme.PhOk;
 			if (kind == "shield") { crate = PhantomTheme.Hex("154166"); band = PhantomTheme.Cyan; glow = PhantomTheme.Cyan; }
 			else if (kind == "medkit") { crate = PhantomTheme.Hex("EAEAEA"); band = PhantomTheme.Danger; glow = PhantomTheme.Green; }
 			else if (kind == "uav") { crate = PhantomTheme.Hex("3B1E5E"); band = PhantomTheme.Yellow; glow = PhantomTheme.Purple; }
 
-			Prim(PrimitiveType.Cube, "Crate", root.transform, Vector3.zero, Vector3.zero, new Vector3(0.46f, 0.30f, 0.32f), crate);
-			Prim(PrimitiveType.Cube, "Band", root.transform, new Vector3(0f, 0.02f, 0f), Vector3.zero, new Vector3(0.48f, 0.07f, 0.34f), band);
-			Prim(PrimitiveType.Cube, "TopLatch", root.transform, new Vector3(0f, 0.17f, 0f), Vector3.zero, new Vector3(0.18f, 0.05f, 0.12f), glow);
+			Mesh crateMesh = LoadCrateMesh();
+			if (crateMesh != null) {
+				var mg = new GameObject("LightWarsCrate");
+				mg.transform.SetParent(root.transform, false);
+				var mf = mg.AddComponent<MeshFilter>();
+				mf.sharedMesh = crateMesh;
+				var mr = mg.AddComponent<MeshRenderer>();
+				Shader sh = Shader.Find("Standard");
+				if (sh == null) sh = Shader.Find("Sprites/Default");
+				if (sh == null) sh = PhantomMaterials.Unlit;
+				var mat = new Material(sh);
+				if (mat.HasProperty("_Color")) mat.color = crate;
+				if (mat.HasProperty("_EmissionColor")) {
+					mat.EnableKeyword("_EMISSION");
+					mat.SetColor("_EmissionColor", glow * 0.45f);
+				}
+				mr.material = mat;
+				mr.shadowCastingMode = ShadowCastingMode.Off;
+				mr.receiveShadows = false;
+				Bounds b = crateMesh.bounds;
+				float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+				float sc = maxDim > 1e-4f ? 0.56f / maxDim : 0.25f;
+				mg.transform.localScale = Vector3.one * sc;
+				mg.transform.localPosition = -b.center * sc;
+			}
+			else {
+				Prim(PrimitiveType.Cube, "Crate", root.transform, Vector3.zero, Vector3.zero, new Vector3(0.46f, 0.30f, 0.32f), crate);
+				Prim(PrimitiveType.Cube, "Band", root.transform, new Vector3(0f, 0.02f, 0f), Vector3.zero, new Vector3(0.48f, 0.07f, 0.34f), band);
+				Prim(PrimitiveType.Cube, "TopLatch", root.transform, new Vector3(0f, 0.17f, 0f), Vector3.zero, new Vector3(0.18f, 0.05f, 0.12f), glow);
+			}
 			Prim(PrimitiveType.Cylinder, "GroundRing", root.transform, new Vector3(0f, -0.30f, 0f), Vector3.zero, new Vector3(0.75f, 0.015f, 0.75f), glow);
+			// X-ray vertical beacon so supply crates can be spotted through cover.
+			Prim(PrimitiveType.Cylinder, "Beacon", root.transform, new Vector3(0f, 0.65f, 0f), Vector3.zero, new Vector3(0.035f, 0.65f, 0.035f), glow);
 			return root;
 		}
 
@@ -336,10 +383,12 @@ namespace ShootAR.Phantom
 			if (stepCooldown <= 0f && mag > 1.34f && stepLowPass < mag) {
 				stepCooldown = 0.30f;
 				stepCount++;
-				// Dead-reckoning pulse while walking: nudges the avatar with real steps, clamped in arena.
-				if (PhantomSettings.Pdr && movingNow) {
+				// Real-world step dead-reckoning: moves the player forward on every physical step
+				// (no need to drag the virtual joystick when walking in real life).
+				if (PhantomSettings.Pdr) {
 					float yr = yaw * Mathf.Deg2Rad;
-					Vector3 np = pos + new Vector3(Mathf.Sin(yr), 0f, Mathf.Cos(yr)) * 0.16f;
+					float stepLen = movingNow ? 0.18f : 0.42f;
+					Vector3 np = pos + new Vector3(Mathf.Sin(yr), 0f, Mathf.Cos(yr)) * stepLen;
 					np.y = 0f;
 					float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
 					if (r > Hitboxes.BoundsRadius) { float k = Hitboxes.BoundsRadius / r; np.x *= k; np.z *= k; }

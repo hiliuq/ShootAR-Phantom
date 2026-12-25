@@ -106,6 +106,7 @@ namespace ShootAR.Phantom
 			PhantomUI.Place((RectTransform)pauseBtn.transform, 1f, 1f, -22f, -18f, 190f, 56f);
 			calibrateBtn = PhantomUI.Button(hud, "CalibrateBtn", "CÂN GÓC", ButtonKind.Cyan, delegate {
 				if (SystemInfo.supportsGyroscope) Input.gyro.enabled = gyroOn;
+				gyroAttitudeReady = false;
 				compassOffsetReady = false;
 				lastLookAt = -10f;
 				ShowToast("ĐÃ ĐỒNG BỘ HƯỚNG 0°");
@@ -333,9 +334,32 @@ namespace ShootAR.Phantom
 				pitch += (PhantomSettings.InvertY ? -lookDy : lookDy) * DragSensitivity * sens;
 				if (gyroOn && SystemInfo.supportsGyroscope) {
 					if (!Input.gyro.enabled) Input.gyro.enabled = true;
-					Vector3 rate = Input.gyro.rotationRateUnbiased;
-					yaw += -rate.y * dt * gyroGain * sens;
-					pitch += rate.x * dt * gyroGain * sens;
+					// Convert gyro rotation rate from radians/sec to degrees/sec so real-life phone rotation matches 1:1.
+					Quaternion q = Input.gyro.attitude;
+					if (q.x != 0f || q.y != 0f || q.z != 0f || q.w != 0f) {
+						Quaternion uq = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(q.x, q.y, -q.z, -q.w);
+						Vector3 e = uq.eulerAngles;
+						float gy = e.y;
+						float gp = e.x > 180f ? e.x - 360f : e.x;
+						if (!gyroAttitudeReady) {
+							gyroAttitudeReady = true;
+							gyroYawOffset = yaw - gy;
+							gyroPitchOffset = pitch - (-gp);
+						} else if (Mathf.Abs(lookDx) <= 0.02f && Mathf.Abs(lookDy) <= 0.02f) {
+							float targetYaw = gyroYawOffset + gy;
+							float targetPitch = Mathf.Clamp(gyroPitchOffset + (-gp), -82f, 82f);
+							yaw = Mathf.LerpAngle(yaw, targetYaw, Mathf.Clamp01(dt * 18f));
+							pitch = Mathf.Lerp(pitch, targetPitch, Mathf.Clamp01(dt * 18f));
+						} else {
+							// Keep manual drag offset synced with attitude so touch + gyro blend cleanly.
+							gyroYawOffset = yaw - gy;
+							gyroPitchOffset = pitch - (-gp);
+						}
+					} else {
+						Vector3 rate = Input.gyro.rotationRateUnbiased * Mathf.Rad2Deg;
+						yaw += -rate.y * dt * gyroGain * sens;
+						pitch += rate.x * dt * gyroGain * sens;
+					}
 				}
 				if (Mathf.Abs(lookDx) > 0.02f || Mathf.Abs(lookDy) > 0.02f) lastLookAt = now;
 				pitch = Mathf.Clamp(pitch, -82f, 82f);

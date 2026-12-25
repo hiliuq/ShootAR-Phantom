@@ -23,6 +23,25 @@ namespace ShootAR.Phantom
 		public static readonly Color Danger = Hex("FF645F");
 		public static readonly Color Armor = Hex("EAC836");
 
+		// Exact PHANTOM web UI tokens (from PHANTOM.mhtml / ph4nt0m.lol)
+		public static readonly Color PhBg = Hex("070708");
+		public static readonly Color PhSurface1 = Hex("0D0D10");
+		public static readonly Color PhSurface2 = Hex("0F0F12");
+		public static readonly Color PhSurface3 = Hex("121215");
+		public static readonly Color PhSurface4 = Hex("16161A");
+		public static readonly Color PhSurface5 = Hex("1C1C20");
+		public static readonly Color PhLine2 = Hex("1F1F24");
+		public static readonly Color PhLine3 = Hex("222227");
+		public static readonly Color PhLine4 = Hex("2A2A30");
+		public static readonly Color PhAccent = Hex("EDEDED");
+		public static readonly Color PhAccentInk = Hex("0B0B0C");
+		public static readonly Color PhOk = Hex("66DA85");
+		public static readonly Color PhWarn = Hex("F7BC50");
+		public static readonly Color PhBad = Hex("FF645F");
+		public static readonly Color PhScanline = new Color(1f, 1f, 1f, 0.025f);
+
+		public static Sprite PhantomLogo { get { return ImageSprite("UI/phantom_logo"); } }
+
 		public static Color Hex(string hex, float alpha = 1f) {
 			hex = hex.TrimStart('#');
 			var c = new Color(
