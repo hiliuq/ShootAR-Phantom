@@ -12,11 +12,10 @@ namespace ShootAR.Phantom
 		// ---- HUD widgets ----
 		private Canvas hudCanvas;
 		private RectTransform hud, overlay;
-		private DragPad lookPad;
-		private VirtualStick stick;
 		private HoldButton fireHold;
-		private Button pauseBtn, reloadBtn, loadoutBtn, pickupBtn, calibrateBtn, anchorBtn, scanBtn, zoomBtn, joyToggleBtn;
+		private Button pauseBtn, reloadBtn, loadoutBtn, pickupBtn, calibrateBtn, anchorBtn, zoomBtn, fragBtn, flashBtn, smokeBtn;
 		private Text uavText, bleCompassText;
+		private Image flashImg;
 		private Image dmgFlash, hpFill, armorFill, reloadFill, weaponIcon;
 		private Image[] crossLines = new Image[4];
 		private RectTransform crossRoot, hitRoot, reloadBar, deathPanel;
@@ -59,9 +58,10 @@ namespace ShootAR.Phantom
 			hud = PhantomUI.Rect(hudCanvas.transform, "Hud");
 			PhantomUI.Stretch(hud);
 
-			// Drag-anywhere surface for aiming (behind every other widget).
-			var lookImg = PhantomUI.StretchImg(hud, "LookPad", PhantomTheme.Solid, new Color(0f, 0f, 0f, 0.001f), true);
-			lookPad = lookImg.gameObject.AddComponent<DragPad>();
+			// Swipe-to-look (DragPad) removed: camera rotates ONLY with real phone movement/gyro.
+			// Flashbang blinding overlay (never blocks input).
+			flashImg = PhantomUI.StretchImg(hud, "FlashBangOverlay", GadgetSystem.FlashSprite ?? PhantomTheme.Solid, new Color(1f, 1f, 1f, 0f));
+			flashImg.raycastTarget = false;
 
 			// Red damage vignette (never blocks input).
 			dmgFlash = PhantomUI.StretchImg(hud, "DamageFlash", PhantomTheme.Solid, new Color(0.85f, 0.08f, 0.06f, 0f));
@@ -180,33 +180,25 @@ namespace ShootAR.Phantom
 			HitLine("H2", -12f, -12f, 45f);
 			HitLine("H3", 12f, -12f, -45f);
 
-			// ---- Virtual stick (bottom-left) ----
-			var stickBase = PhantomUI.Panel(hud, "Stick", PhantomTheme.WithAlpha(PhantomTheme.Surface, 0.48f), PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.45f), true, 2f);
-			PhantomUI.Place(stickBase, 0f, 0f, 36f, 36f, 260f, 260f);
-			var ring = PhantomUI.Img(stickBase, "Ring", PhantomTheme.Circle, new Color(1f, 1f, 1f, 0.05f));
-			PhantomUI.Center(ring.rectTransform, 0f, 0f, 190f, 190f);
-			var knob = PhantomUI.Img(stickBase, "Knob", PhantomTheme.Circle, PhantomTheme.WithAlpha(PhantomTheme.Text, 0.55f));
-			PhantomUI.Center(knob.rectTransform, 0f, 0f, 104f, 104f);
-			stick = stickBase.gameObject.AddComponent<VirtualStick>();
-			stick.knob = knob.rectTransform;
-			stick.radius = 92f;
-			stickBase.gameObject.SetActive(showJoystick);
+			// Virtual joystick REMOVED: player moves strictly by real-world walking (PDR steps + gyro).
+			// Bottom-left holds Combat Gadgets (Frag, Flashbang, Smoke).
+			fragBtn = PhantomUI.Button(hud, "FragBtn", "LỰU ĐẠN", ButtonKind.Primary, delegate {
+				if (gadgets != null && camT != null && gadgets.TryThrow(GadgetKind.Frag, camT.position, camT.forward, world))
+					ShowToast("ĐÃ NÉM LỰU ĐẠN!");
+			}, 18);
+			PhantomUI.Place((RectTransform)fragBtn.transform, 0f, 0f, 22f, 52f, 136f, 64f);
 
-			// Real-world sensor controls: toggle optional joystick, 3s X-ray radar scan, digital scope zoom 1x/2x/4x.
-			joyToggleBtn = PhantomUI.Button(hud, "JoyToggleBtn", "JOY: TẮT", ButtonKind.Ghost, delegate {
-				showJoystick = !showJoystick;
-				if (stick != null) stick.gameObject.SetActive(showJoystick);
-				PhantomUI.SetButtonLabel(joyToggleBtn, showJoystick ? "JOY: BẬT" : "JOY: TẮT");
-				PhantomAudio.PlayUi("ui_click");
-			}, 16);
-			PhantomUI.Place((RectTransform)joyToggleBtn.transform, 0f, 0f, 22f, 310f, 128f, 44f);
+			flashBtn = PhantomUI.Button(hud, "FlashBtn", "FLASH", ButtonKind.Cyan, delegate {
+				if (gadgets != null && camT != null && gadgets.TryThrow(GadgetKind.Flash, camT.position, camT.forward, world))
+					ShowToast("ĐÃ NÉM FLASHBANG!");
+			}, 18);
+			PhantomUI.Place((RectTransform)flashBtn.transform, 0f, 0f, 166f, 52f, 118f, 64f);
 
-			scanBtn = PhantomUI.Button(hud, "ScanBtn", "QUÉT 3s", ButtonKind.Cyan, delegate {
-				radarScanUntil = Time.unscaledTime + 3.0f;
-				ShowToast("RADAR X-RAY: QUÉT 3 GIÂY");
-				PhantomAudio.PlayAux("mp_notify", 0.7f);
-			}, 16);
-			PhantomUI.Place((RectTransform)scanBtn.transform, 0f, 0f, 158f, 310f, 128f, 44f);
+			smokeBtn = PhantomUI.Button(hud, "SmokeBtn", "KHÓI", ButtonKind.Secondary, delegate {
+				if (gadgets != null && camT != null && gadgets.TryThrow(GadgetKind.Smoke, camT.position, camT.forward, world))
+					ShowToast("ĐÃ THẢ KHÓI!");
+			}, 18);
+			PhantomUI.Place((RectTransform)smokeBtn.transform, 0f, 0f, 292f, 52f, 112f, 64f);
 
 			zoomBtn = PhantomUI.Button(hud, "ZoomBtn", "1X", ButtonKind.Secondary, delegate {
 				zoomLevel = zoomLevel == 1 ? 2 : (zoomLevel == 2 ? 4 : 1);
@@ -216,10 +208,10 @@ namespace ShootAR.Phantom
 			PhantomUI.Place((RectTransform)zoomBtn.transform, 1f, 0f, -372f, 22f, 88f, 52f);
 
 			bleCompassText = PhantomUI.Label(hud, "BleCompass", "", 16, PhantomTheme.PhOk, PhantomTheme.Mono, TextAnchor.LowerLeft);
-			PhantomUI.Place(bleCompassText.rectTransform, 0f, 0f, 22f, 362f, 520f, 24f);
+			PhantomUI.Place(bleCompassText.rectTransform, 0f, 0f, 22f, 128f, 540f, 24f);
 
-			var hint = PhantomUI.Label(hud, "Hint", "ĐI BỘ & XOAY MÁY THẬT  ·  NÚT QUÉT/ZOOM  ·  GIỮ NÚT BẮN", 16, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
-			PhantomUI.Place(hint.rectTransform, 0f, 0f, 22f, 12f, 680f, 22f);
+			var hint = PhantomUI.Label(hud, "Hint", "DI CHUYỂN & XOAY ĐIỆN THOẠI THẬT  ·  GIỮ NÚT BẮN", 16, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
+			PhantomUI.Place(hint.rectTransform, 0f, 0f, 22f, 16f, 680f, 22f);
 
 			// ---- Manual Supply Pickup Button (bottom-center, auto-shows near crate) ----
 			pickupBtn = PhantomUI.Button(hud, "PickupBtn", "NHẶT TIẾP TẾ", ButtonKind.Success, delegate {
@@ -344,10 +336,7 @@ namespace ShootAR.Phantom
 			bool alive = IsAlive;
 			bool canPlay = alive && posInit && !overlayBlocksPlay && !pickerOpen;
 
-			// ---- Look (drag anywhere) ----
-			float lookDx = 0f, lookDy = 0f;
-			if (lookPad != null) { Vector2 ld = lookPad.Consume(); lookDx = ld.x; lookDy = ld.y; }
-			Vector2 stickV = stick != null ? stick.Value : Vector2.zero;
+			// ---- Look (strictly physical phone rotation via gyro; swipe aiming removed) ----
 			float kx = 0f, ky = 0f;
 			if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) kx += 1f;
 			if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) kx -= 1f;
@@ -357,11 +346,8 @@ namespace ShootAR.Phantom
 			movingNow = false;
 			if (canPlay) {
 				float sens = PhantomSettings.Sensitivity;
-				yaw += lookDx * DragSensitivity * sens;
-				pitch += (PhantomSettings.InvertY ? -lookDy : lookDy) * DragSensitivity * sens;
 				if (gyroOn && SystemInfo.supportsGyroscope) {
 					if (!Input.gyro.enabled) Input.gyro.enabled = true;
-					// Convert gyro rotation rate from radians/sec to degrees/sec so real-life phone rotation matches 1:1.
 					Quaternion q = Input.gyro.attitude;
 					if (q.x != 0f || q.y != 0f || q.z != 0f || q.w != 0f) {
 						Quaternion uq = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(q.x, q.y, -q.z, -q.w);
@@ -369,22 +355,17 @@ namespace ShootAR.Phantom
 						float gy = e.y;
 						float gp = e.x > 180f ? e.x - 360f : e.x;
 						float gr = e.z > 180f ? e.z - 360f : e.z;
-						// Phone roll drives corner-peek lean (-1..1).
 						float targetPeek = Mathf.Abs(gr) < 8f ? 0f : Mathf.Clamp(gr / 28f, -1f, 1f);
 						rollPeek = Mathf.Lerp(rollPeek, targetPeek, Mathf.Clamp01(dt * 10f));
 						if (!gyroAttitudeReady) {
 							gyroAttitudeReady = true;
 							gyroYawOffset = yaw - gy;
 							gyroPitchOffset = pitch - (-gp);
-						} else if (Mathf.Abs(lookDx) <= 0.02f && Mathf.Abs(lookDy) <= 0.02f) {
+						} else {
 							float targetYaw = gyroYawOffset + gy;
 							float targetPitch = Mathf.Clamp(gyroPitchOffset + (-gp), -82f, 82f);
 							yaw = Mathf.LerpAngle(yaw, targetYaw, Mathf.Clamp01(dt * 18f));
 							pitch = Mathf.Lerp(pitch, targetPitch, Mathf.Clamp01(dt * 18f));
-						} else {
-							// Keep manual drag offset synced with attitude so touch + gyro blend cleanly.
-							gyroYawOffset = yaw - gy;
-							gyroPitchOffset = pitch - (-gp);
 						}
 					} else {
 						Vector3 rate = Input.gyro.rotationRateUnbiased * Mathf.Rad2Deg;
@@ -392,12 +373,11 @@ namespace ShootAR.Phantom
 						pitch += rate.x * dt * gyroGain * sens;
 					}
 				}
-				if (Mathf.Abs(lookDx) > 0.02f || Mathf.Abs(lookDy) > 0.02f) lastLookAt = now;
 				pitch = Mathf.Clamp(pitch, -82f, 82f);
 				if (yaw > 360f) yaw -= 360f; else if (yaw < -360f) yaw += 360f;
 				UpdateCompass(dt, canPlay && !movingNow);
 
-				Vector2 mv = stickV + new Vector2(kx, ky);
+				Vector2 mv = new Vector2(kx, ky);
 				if (mv.sqrMagnitude > 1f) mv.Normalize();
 				if (mv.sqrMagnitude > 0.0025f) {
 					movingNow = true;
@@ -489,6 +469,27 @@ namespace ShootAR.Phantom
 			if (fireFlash != null) {
 				float ft = 1f - (now - fireFlashAt) / 0.085f;
 				fireFlash.color = new Color(1f, 0.84f, 0.48f, ft > 0f ? Mathf.Clamp01(ft) * 0.22f : 0f);
+			}
+
+			// Flashbang screen blinding effect + gadget cooldown labels.
+			if (flashImg != null && gadgets != null) {
+				float fa = gadgets.FlashAlpha;
+				flashImg.color = new Color(1f, 1f, 1f, fa);
+			}
+			if (fragBtn != null && gadgets != null) {
+				float cd = gadgets.CooldownRemaining(GadgetKind.Frag);
+				fragBtn.interactable = alive && cd <= 0f;
+				PhantomUI.SetButtonLabel(fragBtn, cd > 0f ? "LỰU " + Mathf.CeilToInt(cd) + "s" : "LỰU ĐẠN");
+			}
+			if (flashBtn != null && gadgets != null) {
+				float cd = gadgets.CooldownRemaining(GadgetKind.Flash);
+				flashBtn.interactable = alive && cd <= 0f;
+				PhantomUI.SetButtonLabel(flashBtn, cd > 0f ? "FL " + Mathf.CeilToInt(cd) + "s" : "FLASH");
+			}
+			if (smokeBtn != null && gadgets != null) {
+				float cd = gadgets.CooldownRemaining(GadgetKind.Smoke);
+				smokeBtn.interactable = alive && cd <= 0f;
+				PhantomUI.SetButtonLabel(smokeBtn, cd > 0f ? "KH " + Mathf.CeilToInt(cd) + "s" : "KHÓI");
 			}
 
 			// Manual supply pickup button.

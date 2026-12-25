@@ -85,10 +85,10 @@ namespace ShootAR.Phantom
 		private float gyroPitchOffset;
 		private float rollPeek;          // -1..1 lateral lean from phone roll
 		private int zoomLevel = 1;       // 1x | 2x | 4x digital scope zoom
-		private float radarScanUntil;    // 3s X-ray radar scan timer
-		private bool showJoystick;       // hidden by default so real-world steps are primary
 		private float lastSafeWarnAt = -10f;
 		private Mesh cachedCrateMesh;
+		private GadgetSystem gadgets;
+		private SoloDirector soloDir;
 
 		// ---- Weapon (client prediction, server authoritative) ----
 		private string curWeapon = "";
@@ -158,6 +158,8 @@ namespace ShootAR.Phantom
 			BuildFx();
 			if (PhantomSettings.Gps) StartLocationTracking();
 			PhantomBle.StartBeaconScan();
+			gadgets = gameObject.AddComponent<GadgetSystem>();
+			soloDir = gameObject.AddComponent<SoloDirector>();
 			curWeapon = lan.Self != null ? lan.Self.WeaponId : (PhantomSettings.LastWeapon ?? WeaponCatalog.DefaultId);
 			EquipViewModel(curWeapon);
 			wasAlive = IsAlive;
@@ -330,10 +332,8 @@ namespace ShootAR.Phantom
 				Prim(PrimitiveType.Cube, "TopLatch", root.transform, new Vector3(0f, 0.17f, 0f), Vector3.zero, new Vector3(0.18f, 0.05f, 0.12f), glow);
 			}
 			Prim(PrimitiveType.Cylinder, "GroundRing", root.transform, new Vector3(0f, -0.30f, 0f), Vector3.zero, new Vector3(0.75f, 0.015f, 0.75f), glow);
-			// Contact shadow disc grounds the 3D crate on the real floor.
+			// Contact shadow disc grounds the 3D crate on the real floor (no tall X-ray beacon).
 			Prim(PrimitiveType.Cylinder, "ContactShadow", root.transform, new Vector3(0f, -0.31f, 0f), Vector3.zero, new Vector3(0.68f, 0.005f, 0.56f), new Color(0f, 0f, 0f, 0.45f));
-			// X-ray vertical beacon so supply crates can be spotted through cover.
-			Prim(PrimitiveType.Cylinder, "Beacon", root.transform, new Vector3(0f, 0.65f, 0f), Vector3.zero, new Vector3(0.035f, 0.65f, 0.035f), glow);
 			return root;
 		}
 
@@ -358,19 +358,13 @@ namespace ShootAR.Phantom
 				float bob = 0.34f + Mathf.Sin(t * 2.6f + kv.Value.x) * 0.07f;
 				go.transform.position = new Vector3(kv.Value.x, bob, kv.Value.z);
 				go.transform.Rotate(0f, 45f * dt, 0f, Space.World);
-				// Boost beacon during 3s X-ray radar scan pulse.
-				bool scanning = t < radarScanUntil;
-				Transform bcn = go.transform.Find("Beacon");
-				if (bcn != null) {
-					float bScale = scanning ? (0.095f + Mathf.Sin(t * 14f) * 0.025f) : 0.035f;
-					float bHeight = scanning ? 1.85f : 0.65f;
-					bcn.localScale = new Vector3(bScale, bHeight, bScale);
-					bcn.localPosition = new Vector3(0f, bHeight, 0f);
-				}
 
 				float dx = pos.x - kv.Value.x;
 				float dz = pos.z - kv.Value.z;
 				float d = Mathf.Sqrt(dx * dx + dz * dz);
+				// Server-authoritative proximity reveal: only show crate when physically near it.
+				bool visible = d <= LanServerCore.SupplyRevealRadius;
+				if (go.activeSelf != visible) go.SetActive(visible);
 				if (d < nearestBoxDist) {
 					nearestBoxDist = d;
 					nearestBoxId = kv.Key;
@@ -1256,6 +1250,10 @@ namespace ShootAR.Phantom
 			Vec3 d = WeaponCatalog.AimDirection(yaw, pitch);
 			d = ApplyAimAssist(d);
 			lan.SendShoot(new Vector3(d.X, d.Y, d.Z));
+			if (soloDir != null && soloDir.AliveCount > 0 && camT != null) {
+				bool dk;
+				if (soloDir.TryHit(camT.position, camT.forward, spec.Damage, spec.Id, out dk)) FlashHitmarker(dk, false);
+			}
 			visMag = Mathf.Max(0, visMag - rounds);
 			PhantomAudio.PlayWeaponFire(spec.Id, 1f);
 			if (vm != null) vm.Fire(Mathf.Clamp(spec.Recoil / 4.5f, 0.25f, 1.6f));

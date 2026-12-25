@@ -175,10 +175,7 @@ namespace ShootAR.Phantom
 			Proximity01 = Mathf.Lerp(Proximity01, p, 0.25f);
 			BestRssi = Mathf.RoundToInt(Mathf.Lerp(-98f, -42f, Proximity01));
 			NearestLabel = label;
-			if (Time.unscaledTime - lastUpdateAt > Mathf.Lerp(1.6f, 0.28f, Proximity01) && Proximity01 > 0.35f) {
-				lastUpdateAt = Time.unscaledTime;
-				PhantomHaptics.BeaconHotCold(Proximity01);
-			}
+			// Do not continuously vibrate when walking near crates; keep haptics strictly for fire/damage/hit.
 		}
 	}
 }

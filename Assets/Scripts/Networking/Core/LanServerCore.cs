@@ -170,6 +170,7 @@ namespace ShootAR.Net
 		public const int MaxAmmoBoxes = 5;
 		public const float AmmoBoxPickupRadius = 1.6f;
 		public const float PickupButtonRadius = 3.5f;
+		public const float SupplyRevealRadius = 6.5f; // Server only reveals crates when player walks close.
 		public const double AmmoBoxRespawnSec = 10.0;
 		public const int CtfCaptureLimit = 3;
 		public const float FlagPickupRadius = 1.35f;
@@ -991,14 +992,20 @@ namespace ShootAR.Net
 				ServerPlayer p = slots[i];
 				if (p != null && p.Connected) list.Add(SnapshotPlayer(p, now));
 			}
-			Broadcast(NetProtocol.PlayerSnapshot, Json.Obj(
-				"tick", tickCount, "phase", phase,
-				"matchTime", Math.Round(now - matchStartedAt, 3),
-				"endsIn", Math.Max(0.0, Math.Round(matchEndsAt - now, 3)),
-				"serverTime", Math.Round(now, 3),
-				"ctfScores", new List<object> { ctfScores[0], ctfScores[1] },
-				"flags", BuildFlagList(),
-				"players", list, "ammoBoxes", BuildAmmoBoxList()));
+			var flags = BuildFlagList();
+			var ctf = new List<object> { ctfScores[0], ctfScores[1] };
+			double mt = Math.Round(now - matchStartedAt, 3);
+			double ei = Math.Max(0.0, Math.Round(matchEndsAt - now, 3));
+			double st = Math.Round(now, 3);
+			for (int i = 0; i < slots.Length; i++) {
+				ServerPlayer viewer = slots[i];
+				if (viewer == null || !viewer.Connected || viewer.ConnectionId <= 0) continue;
+				SendTo(viewer.ConnectionId, NetProtocol.PlayerSnapshot, Json.Obj(
+					"tick", tickCount, "phase", phase,
+					"matchTime", mt, "endsIn", ei, "serverTime", st,
+					"ctfScores", ctf, "flags", flags,
+					"players", list, "ammoBoxes", BuildAmmoBoxListFor(viewer)));
+			}
 		}
 
 		private void ResetFlags() {
@@ -1191,6 +1198,21 @@ namespace ShootAR.Net
 			for (int i = 0; i < ammoBoxes.Count; i++) {
 				var b = ammoBoxes[i];
 				list.Add(Json.Obj("id", b.Id, "kind", b.Kind ?? "ammo", "pos", Arr3(b.Pos)));
+			}
+			return list;
+		}
+
+		private List<object> BuildAmmoBoxListFor(ServerPlayer viewer) {
+			var list = new List<object>();
+			if (viewer == null) return list;
+			float r2 = SupplyRevealRadius * SupplyRevealRadius;
+			for (int i = 0; i < ammoBoxes.Count; i++) {
+				var b = ammoBoxes[i];
+				float dx = viewer.Pos.X - b.Pos.X;
+				float dz = viewer.Pos.Z - b.Pos.Z;
+				if (dx * dx + dz * dz <= r2) {
+					list.Add(Json.Obj("id", b.Id, "kind", b.Kind ?? "ammo", "pos", Arr3(b.Pos)));
+				}
 			}
 			return list;
 		}
