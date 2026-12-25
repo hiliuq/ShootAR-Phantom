@@ -15,8 +15,8 @@ namespace ShootAR.Phantom
 		private DragPad lookPad;
 		private VirtualStick stick;
 		private HoldButton fireHold;
-		private Button pauseBtn, reloadBtn, loadoutBtn, pickupBtn, calibrateBtn, anchorBtn;
-		private Text uavText;
+		private Button pauseBtn, reloadBtn, loadoutBtn, pickupBtn, calibrateBtn, anchorBtn, scanBtn, zoomBtn, joyToggleBtn;
+		private Text uavText, bleCompassText;
 		private Image dmgFlash, hpFill, armorFill, reloadFill, weaponIcon;
 		private Image[] crossLines = new Image[4];
 		private RectTransform crossRoot, hitRoot, reloadBar, deathPanel;
@@ -190,9 +190,36 @@ namespace ShootAR.Phantom
 			stick = stickBase.gameObject.AddComponent<VirtualStick>();
 			stick.knob = knob.rectTransform;
 			stick.radius = 92f;
+			stickBase.gameObject.SetActive(showJoystick);
 
-			var hint = PhantomUI.Label(hud, "Hint", "VUỐT PHẢI ĐỂ NGẮM  ·  CẦN DI CHUYỂN  ·  GIỮ NÚT BẮN", 16, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
-			PhantomUI.Place(hint.rectTransform, 0f, 0f, 314f, 34f, 640f, 24f);
+			// Real-world sensor controls: toggle optional joystick, 3s X-ray radar scan, digital scope zoom 1x/2x/4x.
+			joyToggleBtn = PhantomUI.Button(hud, "JoyToggleBtn", "JOY: TẮT", ButtonKind.Ghost, delegate {
+				showJoystick = !showJoystick;
+				if (stick != null) stick.gameObject.SetActive(showJoystick);
+				PhantomUI.SetButtonLabel(joyToggleBtn, showJoystick ? "JOY: BẬT" : "JOY: TẮT");
+				PhantomAudio.PlayUi("ui_click");
+			}, 16);
+			PhantomUI.Place((RectTransform)joyToggleBtn.transform, 0f, 0f, 22f, 310f, 128f, 44f);
+
+			scanBtn = PhantomUI.Button(hud, "ScanBtn", "QUÉT 3s", ButtonKind.Cyan, delegate {
+				radarScanUntil = Time.unscaledTime + 3.0f;
+				ShowToast("RADAR X-RAY: QUÉT 3 GIÂY");
+				PhantomAudio.PlayAux("mp_notify", 0.7f);
+			}, 16);
+			PhantomUI.Place((RectTransform)scanBtn.transform, 0f, 0f, 158f, 310f, 128f, 44f);
+
+			zoomBtn = PhantomUI.Button(hud, "ZoomBtn", "1X", ButtonKind.Secondary, delegate {
+				zoomLevel = zoomLevel == 1 ? 2 : (zoomLevel == 2 ? 4 : 1);
+				PhantomUI.SetButtonLabel(zoomBtn, zoomLevel + "X");
+				PhantomAudio.PlayUi("ui_click");
+			}, 16);
+			PhantomUI.Place((RectTransform)zoomBtn.transform, 1f, 0f, -372f, 22f, 88f, 52f);
+
+			bleCompassText = PhantomUI.Label(hud, "BleCompass", "", 16, PhantomTheme.PhOk, PhantomTheme.Mono, TextAnchor.LowerLeft);
+			PhantomUI.Place(bleCompassText.rectTransform, 0f, 0f, 22f, 362f, 520f, 24f);
+
+			var hint = PhantomUI.Label(hud, "Hint", "ĐI BỘ & XOAY MÁY THẬT  ·  NÚT QUÉT/ZOOM  ·  GIỮ NÚT BẮN", 16, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
+			PhantomUI.Place(hint.rectTransform, 0f, 0f, 22f, 12f, 680f, 22f);
 
 			// ---- Manual Supply Pickup Button (bottom-center, auto-shows near crate) ----
 			pickupBtn = PhantomUI.Button(hud, "PickupBtn", "NHẶT TIẾP TẾ", ButtonKind.Success, delegate {
@@ -341,6 +368,10 @@ namespace ShootAR.Phantom
 						Vector3 e = uq.eulerAngles;
 						float gy = e.y;
 						float gp = e.x > 180f ? e.x - 360f : e.x;
+						float gr = e.z > 180f ? e.z - 360f : e.z;
+						// Phone roll drives corner-peek lean (-1..1).
+						float targetPeek = Mathf.Abs(gr) < 8f ? 0f : Mathf.Clamp(gr / 28f, -1f, 1f);
+						rollPeek = Mathf.Lerp(rollPeek, targetPeek, Mathf.Clamp01(dt * 10f));
 						if (!gyroAttitudeReady) {
 							gyroAttitudeReady = true;
 							gyroYawOffset = yaw - gy;
@@ -470,6 +501,20 @@ namespace ShootAR.Phantom
 					else if (nearestBoxKind == "medkit") lbl = "NHẶT MÁU";
 					else if (nearestBoxKind == "uav") lbl = "KÍCH HOẠT UAV";
 					PhantomUI.SetButtonLabel(pickupBtn, lbl + " (" + nearestBoxDist.ToString("0.0") + "m)");
+				}
+			}
+
+			// Real-world supply crate direction arrow + BLE RSSI proximity readout.
+			if (bleCompassText != null) {
+				Vector3 bp;
+				if (!string.IsNullOrEmpty(nearestBoxId) && lan.AmmoBoxes.TryGetValue(nearestBoxId, out bp)) {
+					Vector3 rel = bp - pos;
+					float bear = Mathf.DeltaAngle(yaw, Mathf.Atan2(rel.x, rel.z) * Mathf.Rad2Deg);
+					string arrow = Mathf.Abs(bear) < 30f ? "▲" : (Mathf.Abs(bear) > 150f ? "▼" : (bear > 0f ? "▶" : "◀"));
+					string kName = nearestBoxKind == "shield" ? "KHIÊN" : (nearestBoxKind == "medkit" ? "MÁU" : (nearestBoxKind == "uav" ? "UAV" : "ĐẠN"));
+					bleCompassText.text = arrow + " " + kName + " " + nearestBoxDist.ToString("0.0") + "m  ·  " + PhantomBle.StatusText + " (" + PhantomBle.BestRssi + " dBm)";
+				} else {
+					bleCompassText.text = PhantomBle.StatusText + "  ·  BƯỚC: " + stepCount;
 				}
 			}
 

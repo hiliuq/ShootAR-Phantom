@@ -83,6 +83,11 @@ namespace ShootAR.Phantom
 		private bool gyroAttitudeReady;
 		private float gyroYawOffset;
 		private float gyroPitchOffset;
+		private float rollPeek;          // -1..1 lateral lean from phone roll
+		private int zoomLevel = 1;       // 1x | 2x | 4x digital scope zoom
+		private float radarScanUntil;    // 3s X-ray radar scan timer
+		private bool showJoystick;       // hidden by default so real-world steps are primary
+		private float lastSafeWarnAt = -10f;
 		private Mesh cachedCrateMesh;
 
 		// ---- Weapon (client prediction, server authoritative) ----
@@ -152,6 +157,7 @@ namespace ShootAR.Phantom
 			BuildHud();
 			BuildFx();
 			if (PhantomSettings.Gps) StartLocationTracking();
+			PhantomBle.StartBeaconScan();
 			curWeapon = lan.Self != null ? lan.Self.WeaponId : (PhantomSettings.LastWeapon ?? WeaponCatalog.DefaultId);
 			EquipViewModel(curWeapon);
 			wasAlive = IsAlive;
@@ -166,6 +172,7 @@ namespace ShootAR.Phantom
 			if (lan != null) lan.OnNet -= HandleNet;
 			StopArCamera();
 			StopLocationTracking();
+			PhantomBle.StopScan();
 			PhantomTorch.Set(false);
 		}
 
@@ -323,6 +330,8 @@ namespace ShootAR.Phantom
 				Prim(PrimitiveType.Cube, "TopLatch", root.transform, new Vector3(0f, 0.17f, 0f), Vector3.zero, new Vector3(0.18f, 0.05f, 0.12f), glow);
 			}
 			Prim(PrimitiveType.Cylinder, "GroundRing", root.transform, new Vector3(0f, -0.30f, 0f), Vector3.zero, new Vector3(0.75f, 0.015f, 0.75f), glow);
+			// Contact shadow disc grounds the 3D crate on the real floor.
+			Prim(PrimitiveType.Cylinder, "ContactShadow", root.transform, new Vector3(0f, -0.31f, 0f), Vector3.zero, new Vector3(0.68f, 0.005f, 0.56f), new Color(0f, 0f, 0f, 0.45f));
 			// X-ray vertical beacon so supply crates can be spotted through cover.
 			Prim(PrimitiveType.Cylinder, "Beacon", root.transform, new Vector3(0f, 0.65f, 0f), Vector3.zero, new Vector3(0.035f, 0.65f, 0.035f), glow);
 			return root;
@@ -349,6 +358,15 @@ namespace ShootAR.Phantom
 				float bob = 0.34f + Mathf.Sin(t * 2.6f + kv.Value.x) * 0.07f;
 				go.transform.position = new Vector3(kv.Value.x, bob, kv.Value.z);
 				go.transform.Rotate(0f, 45f * dt, 0f, Space.World);
+				// Boost beacon during 3s X-ray radar scan pulse.
+				bool scanning = t < radarScanUntil;
+				Transform bcn = go.transform.Find("Beacon");
+				if (bcn != null) {
+					float bScale = scanning ? (0.095f + Mathf.Sin(t * 14f) * 0.025f) : 0.035f;
+					float bHeight = scanning ? 1.85f : 0.65f;
+					bcn.localScale = new Vector3(bScale, bHeight, bScale);
+					bcn.localPosition = new Vector3(0f, bHeight, 0f);
+				}
 
 				float dx = pos.x - kv.Value.x;
 				float dz = pos.z - kv.Value.z;
@@ -359,6 +377,7 @@ namespace ShootAR.Phantom
 					nearestBoxKind = kind;
 				}
 			}
+			PhantomBle.UpdateFallbackProximity(nearestBoxKind, nearestBoxDist);
 			ammoBoxScratch.Clear();
 			foreach (var kv in ammoBoxObjs) {
 				if (!lan.AmmoBoxes.ContainsKey(kv.Key)) ammoBoxScratch.Add(kv.Key);
@@ -383,14 +402,19 @@ namespace ShootAR.Phantom
 			if (stepCooldown <= 0f && mag > 1.34f && stepLowPass < mag) {
 				stepCooldown = 0.30f;
 				stepCount++;
-				// Real-world step dead-reckoning: moves the player forward on every physical step
-				// (no need to drag the virtual joystick when walking in real life).
+				// Real-world step dead-reckoning using height-derived stride (0.58–0.83m per step).
 				if (PhantomSettings.Pdr) {
 					float yr = yaw * Mathf.Deg2Rad;
-					float stepLen = movingNow ? 0.18f : 0.42f;
+					float playerH = (lan != null && lan.Self != null) ? lan.Self.Height : Hitboxes.DefaultPlayerHeight;
+					float stride = Mathf.Clamp(playerH * 0.415f, 0.58f, 0.83f);
+					float stepLen = movingNow ? stride * 0.32f : stride * 0.85f;
 					Vector3 np = pos + new Vector3(Mathf.Sin(yr), 0f, Mathf.Cos(yr)) * stepLen;
 					np.y = 0f;
 					float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
+					if (r > Hitboxes.BoundsRadius * 0.88f && Time.unscaledTime - lastSafeWarnAt > 3f) {
+						lastSafeWarnAt = Time.unscaledTime;
+						ShowToast("CẢNH BÁO: GẦN RANH GIỚI VÙNG AN TOÀN");
+					}
 					if (r > Hitboxes.BoundsRadius) { float k = Hitboxes.BoundsRadius / r; np.x *= k; np.z *= k; }
 					pos = np;
 					poseTimer = Mathf.Min(poseTimer, 0.03f);
@@ -1083,7 +1107,7 @@ namespace ShootAR.Phantom
 					FlashDamage();
 					lastEnemyRevealAt = now;
 					if (!Json.GetBool(p, "killed", false)) PhantomAudio.PlayAux("hit_armor", 0.55f);
-					if (PhantomSettings.Vibration) { try { Handheld.Vibrate(); } catch (System.Exception) { } }
+					PhantomHaptics.Damage();
 				}
 			}
 			else if (type == NetProtocol.AmmoUpdate) {
@@ -1238,7 +1262,7 @@ namespace ShootAR.Phantom
 			recoilVis = Mathf.Min(7f, recoilVis + spec.Recoil * 0.22f + 0.25f);
 			fireFlashAt = now;
 			if (PhantomSettings.Torch) PhantomTorch.SetSafe(true);
-			if (PhantomSettings.Vibration) { try { Handheld.Vibrate(); } catch (System.Exception) { } }
+			PhantomHaptics.Recoil(spec != null ? spec.Recoil : 1.2f);
 		}
 
 		private void LeaveToMenu(bool toLobby) {
@@ -1288,9 +1312,16 @@ namespace ShootAR.Phantom
 				recoilVis = Mathf.SmoothDamp(recoilVis, 0f, ref recoilVel, 0.10f, 100f, dt);
 				float bob = (movingNow && alive) ? Mathf.Sin(Time.unscaledTime * 9.5f) * 0.028f : 0f;
 				float eyeH = Hitboxes.EyeHeightFor(lan != null && lan.Self != null ? lan.Self.Height : Hitboxes.DefaultPlayerHeight);
-				Vector3 eye = new Vector3(pos.x, eyeH + bob, pos.z);
+				// Smooth roll-peek offset lets leaning the phone peek around corners.
+				float yrRad = yaw * Mathf.Deg2Rad;
+				Vector3 peekRight = new Vector3(Mathf.Cos(yrRad), 0f, -Mathf.Sin(yrRad)) * (rollPeek * 0.32f);
+				Vector3 eye = new Vector3(pos.x, eyeH + bob, pos.z) + peekRight;
 				camT.position = eye;
-				camT.rotation = Quaternion.Euler(-(pitch + recoilVis), yaw, 0f);
+				camT.rotation = Quaternion.Euler(-(pitch + recoilVis), yaw, -rollPeek * 12f);
+				if (cam != null) {
+					float targetFov = zoomLevel == 4 ? 16f : (zoomLevel == 2 ? 32f : 60f);
+					cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, Mathf.Clamp01(dt * 12f));
+				}
 				if (vm != null) {
 					vm.gameObject.SetActive(alive);
 					vm.SetSway(Time.unscaledTime * (movingNow ? 1.5f : 0.35f));
