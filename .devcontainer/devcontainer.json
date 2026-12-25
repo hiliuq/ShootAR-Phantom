@@ -7,6 +7,9 @@
       "password": "unity",
       "webPort": "6080",
       "vncPort": "5901"
+    },
+    "ghcr.io/devcontainers/features/sshd:1": {
+      "version": "latest"
     }
   },
   "forwardPorts": [6080],
