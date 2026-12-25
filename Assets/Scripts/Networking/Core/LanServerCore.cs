@@ -1000,7 +1000,7 @@ namespace ShootAR.Net
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer viewer = slots[i];
 				if (viewer == null || !viewer.Connected || viewer.ConnectionId <= 0) continue;
-				SendTo(viewer.ConnectionId, NetProtocol.PlayerSnapshot, Json.Obj(
+				SendToConn(viewer.ConnectionId, NetProtocol.PlayerSnapshot, viewer.Id, Json.Obj(
 					"tick", tickCount, "phase", phase,
 					"matchTime", mt, "endsIn", ei, "serverTime", st,
 					"ctfScores", ctf, "flags", flags,
