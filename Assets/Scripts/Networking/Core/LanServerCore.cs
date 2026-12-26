@@ -23,6 +23,8 @@ namespace ShootAR.Net
 		public int KillLimit = 15;
 		public float TimeLimitSec = 300f;
 		public int MaxPlayers = 8;
+		/// <summary>Server-controlled AI opponents added to fill free slots at match start.</summary>
+		public int BotCount = 0;
 		public int SnapshotHz = 12;
 		public bool LowEndMode = false;      // dedicated-host / weak phone optimisation
 		public bool DedicatedHost = false;   // host does not play, only serves
@@ -42,6 +44,7 @@ namespace ShootAR.Net
 			KillLimit = Clamp(KillLimit, 1, 99);
 			TimeLimitSec = ClampF(TimeLimitSec, 30f, 1800f);
 			MaxPlayers = Clamp(MaxPlayers, 2, Hitboxes.SlotCount);
+			BotCount = Clamp(BotCount, 0, MaxPlayers - 1);
 			SnapshotHz = Clamp(SnapshotHz, 6, 15);
 			if (LowEndMode && SnapshotHz > 8) SnapshotHz = 8;
 			RespawnSec = ClampF(RespawnSec, 1f, 10f);
@@ -85,7 +88,7 @@ namespace ShootAR.Net
 			return Json.Obj(
 				"roomCode", RoomCode, "roomName", RoomName, "hostName", HostName,
 				"mode", Mode, "killLimit", KillLimit, "timeLimit", TimeLimitSec,
-				"maxPlayers", MaxPlayers, "snapshotHz", SnapshotHz,
+				"maxPlayers", MaxPlayers, "botCount", BotCount, "snapshotHz", SnapshotHz,
 				"lowEnd", LowEndMode, "dedicatedHost", DedicatedHost,
 				"friendlyFire", FriendlyFire, "respawnSec", RespawnSec,
 				"requireAllReady", RequireAllReady, "allowedWeapons", AllowedListObjects());
@@ -114,7 +117,9 @@ namespace ShootAR.Net
 		public string Token;
 		public string WeaponId;
 		public bool Connected;
+		public bool IsBot;
 		public int ConnectionId;
+		public double BotLastMoveAt;
 		public bool IsHostClient;
 		public int Team;
 		public bool Ready;
@@ -529,6 +534,8 @@ namespace ShootAR.Net
 				SpawnAmmoBox(now, false, b < InitialSupplyKinds.Length ? InitialSupplyKinds[b] : null);
 			nextAmmoBoxSpawnAt = now + AmmoBoxRespawnSec;
 			ResetFlags();
+			RemoveBots();
+			AddBots(now);
 
 			// Infection: choose the initial zero/infected player from connected slots.
 			int infectionSlot = -1;
@@ -577,7 +584,8 @@ namespace ShootAR.Net
 		}
 
 		private void ResetToLobby(double now) {
-			// Drop players who never came back.
+			// Remove AI fillers before checking for players who never came back.
+			RemoveBots();
 			var gone = new List<ServerPlayer>();
 			foreach (var p in OrderedPlayers()) if (!p.Connected) gone.Add(p);
 			foreach (var p in gone) RemovePlayerForever(p, now, false);
@@ -614,7 +622,7 @@ namespace ShootAR.Net
 				list.Add(Json.Obj(
 					"id", p.Id, "name", p.Name, "slot", p.Slot, "team", p.Team,
 					"weaponId", p.WeaponId, "ready", p.Ready, "connected", p.Connected,
-					"isHostClient", p.IsHostClient));
+					"isHostClient", p.IsHostClient, "isBot", p.IsBot));
 			}
 			var d = config.ToPayload();
 			d["phase"] = phase;
@@ -834,6 +842,7 @@ namespace ShootAR.Net
 					"victimId", victim.Id, "victimName", victim.Name,
 					"killerId", shooter.Id, "killerName", shooter.Name,
 					"weaponId", w.Id, "headshot", kind == HitboxKind.Head,
+					"distance", Round1(Vec3.Distance(shooter.Pos, victim.Pos)),
 					"respawnIn", config.RespawnSec, "team", victim.Team, "converted", converted,
 					"serverTime", Math.Round(now, 3)));
 				EmitEvent("eliminated", Json.Obj(
@@ -857,7 +866,7 @@ namespace ShootAR.Net
 			shooter.Reserve = nw.MaxReserve;
 			shooter.Reloading = false;
 			shooter.ReloadEndAt = 0;
-			if (shooter.Connected) {
+			if (shooter.ConnectionId > 0) {
 				SendToConn(shooter.ConnectionId, NetProtocol.WeaponChanged, shooter.Id, Json.Obj(
 					"weaponId", nw.Id, "mag", shooter.Mag, "reserve", shooter.Reserve, "gunGameLevel", lvl));
 				SendAmmo(shooter);
@@ -1011,6 +1020,10 @@ namespace ShootAR.Net
 				if (p == null || !p.Connected || p.Alive) continue;
 				if (p.RespawnAt > 0 && now + 1e-6 >= p.RespawnAt) Revive(p, now);
 			}
+
+			// Server-controlled bots (movement, aiming, firing).
+			UpdateBots(now);
+			if (phase != "playing") return;
 
 			// Infection win condition: every survivor has been converted.
 			if (config.Mode == "infection" && CheckInfectionEnd(now)) return;
@@ -1272,6 +1285,7 @@ namespace ShootAR.Net
 		private Dictionary<string, object> SnapshotPlayer(ServerPlayer p, double now) {
 			return Json.Obj(
 				"id", p.Id, "name", p.Name, "slot", p.Slot, "team", p.Team, "weaponId", p.WeaponId,
+				"isBot", p.IsBot,
 				"alive", p.Alive, "height", Math.Round(p.Height, 2), "pos", Arr3(p.Pos), "yaw", Round1(p.Yaw), "pitch", Round1(p.Pitch),
 				"hp", Round1(p.Health), "armor", Round1(p.Armor), "score", p.Score,
 				"kills", p.Kills, "deaths", p.Deaths,
@@ -1284,6 +1298,7 @@ namespace ShootAR.Net
 				"id", p.Id, "name", p.Name, "slot", p.Slot, "team", p.Team, "weaponId", p.WeaponId,
 				"ready", p.Ready, "connected", p.Connected, "alive", p.Alive, "height", Math.Round(p.Height, 2),
 				"score", p.Score, "kills", p.Kills, "deaths", p.Deaths,
+				"isBot", p.IsBot, "isHostClient", p.IsHostClient,
 				"health", Round1(p.Health), "armor", Round1(p.Armor),
 				"pos", Arr3(p.Pos), "yaw", Round1(p.Yaw), "pitch", Round1(p.Pitch));
 			if (includeAmmo) { d["mag"] = p.Mag; d["reserve"] = p.Reserve; d["isHostClient"] = p.IsHostClient; d["team"] = p.Team; }
@@ -1340,6 +1355,209 @@ namespace ShootAR.Net
 			NowHint = now;
 			Broadcast(NetProtocol.ServerShutdown, Json.Obj("reason", "host_closed_room", "serverTime", Math.Round(now, 3)));
 			running = false;
+		}
+
+		// ==================================================================
+		// Server-controlled AI bots (fill free slots at match start)
+		// ==================================================================
+
+		private void AddBots(double now) {
+			if (config.BotCount <= 0) return;
+			string[] names = { "ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT", "GOLF" };
+			int added = 0;
+			for (int i = 0; i < slots.Length && added < config.BotCount; i++) {
+				if (slots[i] != null) continue;
+				float yaw;
+				Vec3 spawn = Hitboxes.SpawnPosition(i, out yaw);
+				var b = new ServerPlayer {
+					Slot = i, Id = "bot" + (i + 1), Name = "BOT-" + names[added % names.Length], Token = "",
+					WeaponId = config.DefaultAllowedWeapon(), Connected = true, ConnectionId = 0,
+					IsHostClient = false, IsBot = true, Team = i % 2, Ready = true, Alive = true,
+					Height = Hitboxes.DefaultPlayerHeight, Health = 100f, Armor = 50f,
+					Pos = spawn, Yaw = yaw, Pitch = 0f, LastPoseAt = now, BotLastMoveAt = now
+				};
+				slots[i] = b;
+				byId[b.Id] = b;
+				added++;
+			}
+		}
+
+		private void RemoveBots() {
+			for (int i = 0; i < slots.Length; i++) {
+				ServerPlayer p = slots[i];
+				if (p == null || !p.IsBot) continue;
+				byId.Remove(p.Id);
+				byToken.Remove(p.Token);
+				slots[i] = null;
+			}
+		}
+
+		private bool IsFriendly(ServerPlayer a, ServerPlayer b) {
+			if (config.Mode == "ffa" || config.Mode == "gungame") return false;
+			return (a.Team & 1) == (b.Team & 1);
+		}
+
+		private void UpdateBots(double now) {
+			for (int bi = 0; bi < slots.Length; bi++) {
+				if (phase != "playing") return;
+				ServerPlayer p = slots[bi];
+				if (p == null || !p.IsBot || !p.Alive) continue;
+				WeaponSpec w = WeaponCatalog.Get(p.WeaponId);
+				if (w == null) w = WeaponCatalog.Get(WeaponCatalog.DefaultId);
+				if (w == null) continue;
+
+				double mdt = now - p.BotLastMoveAt;
+				if (mdt < 0.0 || mdt > 0.25) mdt = 0.05;
+				p.BotLastMoveAt = now;
+				float dt = (float)Math.Max(0.0, mdt);
+
+				// Pick the closest living enemy.
+				ServerPlayer target = null;
+				float bestD = float.MaxValue;
+				for (int j = 0; j < slots.Length; j++) {
+					ServerPlayer q = slots[j];
+					if (q == null || q == p || !q.Alive || !q.Connected) continue;
+					if (IsFriendly(p, q)) continue;
+					float d = Vec3.Distance(p.Pos, q.Pos);
+					if (d < bestD) { bestD = d; target = q; }
+				}
+
+				bool ctf = config.Mode == "ctf";
+				bool hasGoal = false;
+				Vec3 goal = Vec3.Zero;
+				if (ctf) {
+					int team = p.Team & 1;
+					int enemyFlag = 1 - team;
+					goal = flagCarrier[enemyFlag] == p.Slot ? flagHome[team] : flagPos[enemyFlag];
+					hasGoal = true;
+				}
+
+				// ---- Movement ----
+				Vec3 move = Vec3.Zero;
+				if (ctf && hasGoal) {
+					Vec3 toGoal = new Vec3(goal.X - p.Pos.X, 0f, goal.Z - p.Pos.Z);
+					float gd = toGoal.LengthXZ();
+					if (gd > 0.3f) move = toGoal / gd;
+					if (target != null && gd < 6f) {
+						float strafe = (float)Math.Sin(now * 2.1 + p.Slot * 1.7);
+						move = (move + new Vec3(-move.Z, 0f, move.X) * (strafe * 0.35f)).Normalized();
+					}
+				}
+				else if (target != null) {
+					Vec3 toT = new Vec3(target.Pos.X - p.Pos.X, 0f, target.Pos.Z - p.Pos.Z);
+					float td = toT.LengthXZ();
+					if (td > 1e-4f) {
+						Vec3 dirT = toT / td;
+						Vec3 perp = new Vec3(-dirT.Z, 0f, dirT.X);
+						float strafe = (float)Math.Sin(now * (1.4 + (p.Slot % 3) * 0.3) + p.Slot * 1.9);
+						if (td > 9.5f) move = dirT;
+						else if (td < 4.0f) move = (-dirT + perp * (strafe * 0.7f)).Normalized();
+						else move = (perp * strafe + dirT * 0.22f).Normalized();
+					}
+				}
+				if (move.LengthSquared() > 1e-5f) {
+					float speed = 2.25f + (p.Slot % 3) * 0.18f;
+					p.Pos = Hitboxes.ClampToArena(new Vec3(p.Pos.X + move.X * speed * dt, 0f, p.Pos.Z + move.Z * speed * dt));
+					CheckAmmoBoxPickup(p, now);
+				}
+
+				// ---- Aim & fire ----
+				Vec3 eye = Hitboxes.EyeFor(p.Pos, p.Height);
+				Vec3 aimPoint;
+				if (target != null) aimPoint = new Vec3(target.Pos.X, target.Pos.Y + target.Height * 0.62f, target.Pos.Z);
+				else if (hasGoal) aimPoint = new Vec3(goal.X, 1.05f, goal.Z);
+				else {
+					double yr = p.Yaw * Math.PI / 180.0;
+					aimPoint = new Vec3(p.Pos.X + (float)Math.Sin(yr) * 5f, 1.05f, p.Pos.Z + (float)Math.Cos(yr) * 5f);
+				}
+				Vec3 aimDir = aimPoint - eye;
+				if (aimDir.LengthSquared() < 1e-5f) aimDir = new Vec3(0f, 0f, 1f);
+				aimDir = aimDir.Normalized();
+				float yawDeg, pitchDeg;
+				WeaponCatalog.YawPitchFromDirection(aimDir, out yawDeg, out pitchDeg);
+				p.Yaw = Hitboxes.NormalizeAngle(yawDeg);
+				p.Pitch = Hitboxes.ClampPitch(pitchDeg);
+
+				if (target != null && bestD <= Math.Max(8f, w.EffectiveRange * 1.6f)) {
+					float err = (p.Slot % 2 == 0) ? 0.035f : 0.055f;
+					Vec3 noisy = (aimDir + new Vec3(rng.Range(-err, err), rng.Range(-err * 0.6f, err * 0.6f), rng.Range(-err, err))).Normalized();
+					BotShoot(p, w, noisy, now);
+					if (phase != "playing") return;
+				}
+
+				// Reload when dry (free resupply for AI so long matches keep flowing).
+				if (!p.Reloading && p.Alive && phase == "playing") {
+					int needRounds = w.IsBurst ? Math.Max(1, w.BurstCount) : 1;
+					if (p.Mag < needRounds) {
+						if (p.Reserve <= 0) p.Reserve = w.MaxReserve;
+						p.Reloading = true;
+						p.ReloadEndAt = now + w.ReloadTime;
+					}
+				}
+			}
+		}
+
+		private void BotShoot(ServerPlayer p, WeaponSpec w, Vec3 dir, double now) {
+			if (phase != "playing" || !p.Alive || p.Reloading) return;
+			if (now + 1e-4 < p.NextFireAt) return;
+			int rounds = w.IsBurst ? Math.Max(1, w.BurstCount) : 1;
+			if (p.Mag < rounds) {
+				if (p.Reserve <= 0) p.Reserve = w.MaxReserve;
+				p.Reloading = true;
+				p.ReloadEndAt = now + w.ReloadTime;
+				return;
+			}
+			p.Mag -= rounds;
+			double cycle = w.IsBurst
+				? Math.Max(1.0 / w.FireRate, rounds * w.BurstInterval + 0.10)
+				: Math.Max(0.05, 1.0 / w.FireRate);
+			p.NextFireAt = now + cycle;
+			p.ShotsFired += 1;
+
+			Vec3 origin = Hitboxes.EyeFor(p.Pos, p.Height);
+			float maxRange = w.EffectiveRange * 3.0f;
+			var targets = new List<PlayerTarget>();
+			for (int i = 0; i < slots.Length; i++) {
+				ServerPlayer q = slots[i];
+				if (q == null || q == p || !q.Alive || !q.Connected) continue;
+				if (IsFriendly(p, q)) continue;
+				targets.Add(new PlayerTarget { PlayerId = q.Id, Pos = q.Pos, YawDeg = q.Yaw, Height = q.Height });
+			}
+			if (targets.Count == 0) return;
+
+			var damaged = new Dictionary<string, ServerPlayer>();
+			bool ended = false;
+			for (int r = 0; r < rounds && !ended; r++) {
+				for (int pel = 0; pel < w.Pellets; pel++) {
+					Vec3 rayDir = Hitboxes.ApplySpread(dir, w.SpreadDeg, rng);
+					TargetHit th;
+					if (!Hitboxes.RaycastTargets(origin, rayDir, targets, maxRange, p.Id, out th)) continue;
+					ServerPlayer victim;
+					if (!byId.TryGetValue(th.PlayerId, out victim) || !victim.Alive) continue;
+					float falloff = 1f;
+					if (th.Distance > w.EffectiveRange) {
+						float over = (th.Distance - w.EffectiveRange) / Math.Max(1f, w.EffectiveRange * 2f);
+						falloff = Math.Max(0.4f, 1f - 0.6f * over);
+					}
+					bool killed;
+					ApplyDamage(victim, w.Damage * th.Multiplier * falloff, p, th.Kind, w, now, out killed);
+					damaged[victim.Id] = victim;
+					if (killed && KillLimitReached()) { ended = true; break; }
+				}
+			}
+
+			// Health updates to damaged human victims (bots have no connection to notify).
+			foreach (var kv in damaged) {
+				ServerPlayer v = kv.Value;
+				if (v.IsBot || v.ConnectionId <= 0) continue;
+				if (!conns.ContainsKey(v.ConnectionId)) continue;
+				SendToConn(v.ConnectionId, NetProtocol.HealthUpdate, v.Id, Json.Obj(
+					"health", Round1(v.Health), "armor", Round1(v.Armor), "by", p.Id,
+					"weaponId", w.Id, "killed", !v.Alive));
+			}
+
+			if (config.Mode == "gungame" && gungameWinnerSlot >= 0) ended = true;
+			if (ended || KillLimitReached()) EndMatch(config.Mode == "gungame" ? "gungame" : "kills", now);
 		}
 
 		// ==================================================================

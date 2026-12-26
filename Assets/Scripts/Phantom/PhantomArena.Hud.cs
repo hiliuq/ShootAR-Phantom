@@ -37,6 +37,10 @@ namespace ShootAR.Phantom
 		private bool pauseOpen, pickerOpen, resultOpen;
 		private bool movingNow;
 		private string deathKillerText = "";
+		private string deathKillerName = "";
+		private string deathWeaponName = "";
+		private float deathDistance = -1f;
+		private bool deathHeadshot;
 		private int killstreak, multiKillCount, lastStreakReward;
 		private float lastKillAt = -10f;
 		private float hitAt = -10f;
@@ -264,13 +268,13 @@ namespace ShootAR.Phantom
 
 			// ---- Death panel ----
 			deathPanel = PhantomUI.Panel(hud, "DeathPanel", PhantomTheme.WithAlpha(PhantomTheme.Hex("1B0C0D"), 0.92f), PhantomTheme.Danger, false, 2f);
-			PhantomUI.Center(deathPanel, 0f, 40f, 740f, 196f);
-			var dt = PhantomUI.Label(deathPanel, "T", "BẠN ĐÃ BỊ HẠ", 52, PhantomTheme.Danger, PhantomTheme.Title, TextAnchor.MiddleCenter);
-			PhantomUI.Place(dt.rectTransform, 0.5f, 1f, 0f, -14f, 700f, 64f);
+			PhantomUI.Center(deathPanel, 0f, 40f, 760f, 250f);
+			var dt = PhantomUI.Label(deathPanel, "T", "BẠN ĐÃ BỊ HẠ", 48, PhantomTheme.Danger, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			PhantomUI.Place(dt.rectTransform, 0.5f, 1f, 0f, -12f, 720f, 58f);
 			deathText = PhantomUI.Label(deathPanel, "D", "", 22, PhantomTheme.Text, PhantomTheme.Body, TextAnchor.MiddleCenter, true);
-			PhantomUI.Place(deathText.rectTransform, 0.5f, 0.5f, 0f, -24f, 690f, 80f);
+			PhantomUI.Place(deathText.rectTransform, 0.5f, 0.5f, 0f, -8f, 710f, 138f);
 			var dh = PhantomUI.Label(deathPanel, "H", "CÓ THỂ ĐỔI VŨ KHÍ KHI CHỜ HỒI SINH", 16, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerCenter);
-			PhantomUI.Place(dh.rectTransform, 0.5f, 0f, 0f, 12f, 680f, 22f);
+			PhantomUI.Place(dh.rectTransform, 0.5f, 0f, 0f, 10f, 700f, 22f);
 			deathPanel.gameObject.SetActive(false);
 
 			// ---- Banner ----
@@ -640,8 +644,13 @@ namespace ShootAR.Phantom
 			bool showDeath = !alive && lan.Phase == "playing" && self != null && !overlayBlocksPlay;
 			if (deathPanel.gameObject.activeSelf != showDeath) deathPanel.gameObject.SetActive(showDeath);
 			if (showDeath) {
-				string by = string.IsNullOrEmpty(deathKillerText) ? "BỊ HẠ GỤC" : ("BỊ HẠ BỞI  " + deathKillerText.ToUpperInvariant());
-				deathText.text = by + "\n<color=#FF645F>HỒI SINH SAU " + Mathf.Max(0f, self.RespawnIn).ToString("0.0") + "s</color>";
+				string by = string.IsNullOrEmpty(deathKillerText) ? "BỊ HẠ GỤC" : ("BỊ HẠ BỞI  " + (string.IsNullOrEmpty(deathKillerName) ? deathKillerText : deathKillerName).ToUpperInvariant());
+				var detail = new System.Text.StringBuilder();
+				if (!string.IsNullOrEmpty(deathWeaponName)) detail.Append(deathWeaponName.ToUpperInvariant());
+				if (deathHeadshot) { if (detail.Length > 0) detail.Append("  ·  "); detail.Append("BẮN ĐẦU"); }
+				if (deathDistance >= 0f) { if (detail.Length > 0) detail.Append("  ·  "); detail.Append("KHOẢNG CÁCH ").Append(deathDistance.ToString("0.0")).Append("m"); }
+				string detailLine = detail.Length > 0 ? "\n<color=#EAC836>" + detail + "</color>" : "";
+				deathText.text = by + detailLine + "\n<color=#FF645F>HỒI SINH SAU " + Mathf.Max(0f, self.RespawnIn).ToString("0.0") + "s</color>";
 			}
 
 			// Banner / toast lifetimes.
@@ -785,7 +794,6 @@ namespace ShootAR.Phantom
 			if (now - lastKillAt <= 4f) multiKillCount++; else multiKillCount = 1;
 			lastKillAt = now;
 			killstreak++;
-			if (killstreak > lastStreakReward) lastStreakReward = 0;
 			ProgressionStore.RecordKillstreak(killstreak);
 			string medal = "";
 			if (multiKillCount == 2) medal += "  ·  DOUBLE KILL";

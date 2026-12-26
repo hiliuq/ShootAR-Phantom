@@ -194,6 +194,7 @@ namespace ShootAR.Phantom
 			PlayerPrefs.DeleteKey(LoadoutKey);
 			PlayerPrefs.DeleteKey(LastLoadoutKey);
 			foreach (var w in Net.WeaponCatalog.All) PlayerPrefs.DeleteKey(Prefix + "wm." + w.Id);
+			foreach (var w in Net.WeaponCatalog.All) PlayerPrefs.DeleteKey(Prefix + "up." + w.Id);
 			PhantomSettings.LastWeapon = Net.WeaponCatalog.DefaultId;
 			PlayerPrefs.Save();
 		}
@@ -221,6 +222,63 @@ namespace ShootAR.Phantom
 			PlayerPrefs.SetInt(Prefix + "coins", Coins - amount);
 			PlayerPrefs.Save();
 			return true;
+		}
+
+		// ==================================================================
+		// Gunsmith upgrades (single-player weapon tuning paid with coins)
+		// ==================================================================
+		public const int MaxUpgradeLevel = 5;
+
+		public static int WeaponUpgradeLevel(string weaponId) {
+			if (string.IsNullOrEmpty(weaponId)) return 0;
+			return Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "up." + weaponId, 0), 0, MaxUpgradeLevel);
+		}
+
+		/// <summary>Coin cost for the next Gunsmith level of a weapon (0 when maxed).</summary>
+		public static int UpgradeCost(string weaponId) {
+			int lv = WeaponUpgradeLevel(weaponId);
+			if (lv >= MaxUpgradeLevel) return 0;
+			return 60 + lv * 55;
+		}
+
+		public static bool TryUpgradeWeapon(string weaponId, out string message) {
+			message = "";
+			var spec = Net.WeaponCatalog.Get(weaponId);
+			if (spec == null) { message = "Không tìm thấy vũ khí."; return false; }
+			if (!IsWeaponUnlocked(weaponId)) { message = "Cần mở khóa " + spec.Name + " trước khi nâng cấp."; return false; }
+			int lv = WeaponUpgradeLevel(weaponId);
+			if (lv >= MaxUpgradeLevel) { message = spec.Name + " đã nâng cấp tối đa."; return false; }
+			int cost = UpgradeCost(weaponId);
+			if (!SpendCoins(cost)) { message = "Không đủ xu (" + Coins + "/" + cost + ")."; return false; }
+			PlayerPrefs.SetInt(Prefix + "up." + weaponId, lv + 1);
+			PlayerPrefs.Save();
+			message = "Đã nâng cấp " + spec.Name + " lên cấp " + (lv + 1) + "/" + MaxUpgradeLevel + "!";
+			return true;
+		}
+
+		/// <summary>Effective single-player Damage multiplier from Gunsmith upgrades (+7% per level).</summary>
+		public static float UpgradedDamage(float baseDamage, string weaponId) {
+			return baseDamage * (1f + 0.07f * WeaponUpgradeLevel(weaponId));
+		}
+
+		public static int UpgradedMagazine(int baseMag, string weaponId) {
+			int lv = WeaponUpgradeLevel(weaponId);
+			return baseMag + (lv + 1) / 2; // +1 round at levels 1, 3, 5
+		}
+
+		public static int UpgradedReserve(int baseReserve, string weaponId) {
+			int lv = WeaponUpgradeLevel(weaponId);
+			return baseReserve + Mathf.RoundToInt(baseReserve * 0.06f * lv);
+		}
+
+		public static float UpgradedReloadTime(float baseReload, string weaponId) {
+			int lv = WeaponUpgradeLevel(weaponId);
+			return baseReload * (1f - 0.05f * lv);
+		}
+
+		public static float UpgradedFireRate(float baseRate, string weaponId) {
+			int lv = WeaponUpgradeLevel(weaponId);
+			return baseRate * (1f + 0.02f * lv);
 		}
 	}
 }

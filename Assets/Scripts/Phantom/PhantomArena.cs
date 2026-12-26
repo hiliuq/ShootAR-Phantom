@@ -1164,6 +1164,15 @@ namespace ShootAR.Phantom
 				if (Json.GetBool(p, "converted", false)) ShowToast(victimName + " ĐÃ BIẾN THÀNH NHIỄM!");
 				if (victimId == lan.SelfId) {
 					WeaponSpec kw = WeaponCatalog.Get(wid);
+					float kdist = Json.GetFloat(p, "distance", -1f);
+					if (kdist < 0f) {
+						LanPlayer kp = !string.IsNullOrEmpty(killerId) ? lan.GetPlayer(killerId) : null;
+						if (kp != null && lan.Self != null) kdist = Vector3.Distance(lan.Self.Pos, kp.Pos);
+					}
+					deathKillerName = killerName;
+					deathWeaponName = kw != null ? kw.Name : wid;
+					deathHeadshot = head;
+					deathDistance = kdist;
 					deathKillerText = killerName + "  ·  " + (kw != null ? kw.Name : wid) + (head ? "  ·  BẮN ĐẦU" : "");
 					reloading = false;
 					FlashDamage();
@@ -1303,7 +1312,9 @@ namespace ShootAR.Phantom
 			timeLeft = Mathf.Max(0f, lan.MatchEndsIn);
 
 			if (wasAlive && !alive && lan.Phase == "playing") reloading = false;
-			if (!wasAlive && alive && posInit) deathKillerText = "";
+			if (!wasAlive && alive && posInit) {
+				deathKillerText = ""; deathKillerName = ""; deathWeaponName = ""; deathDistance = -1f; deathHeadshot = false;
+			}
 			wasAlive = alive;
 
 			// Reload timer.

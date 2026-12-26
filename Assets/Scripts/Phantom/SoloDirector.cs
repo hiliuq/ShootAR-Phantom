@@ -1,21 +1,39 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace ShootAR.Phantom
 {
-	public enum DroneArchetype { Scout, Shield, Bomber, BossQueen }
+	/// <summary>Enemy archetypes for the offline wave survival mode (Phantom Solo PvE).</summary>
+	public enum DroneArchetype { Scout, Shield, Bomber, Sniper, Swarm, BossQueen }
 
 	/// <summary>
-	/// Offline Solo PvE Wave & Boss Director inspired by Light Wars AR (Scout, Shield, Bomber drones + Boss Queen).
-	/// Awards XP, Coins, and kills directly to ProgressionStore.
+	/// Offline Solo PvE Wave &amp; Boss Director. Ten escalating waves built from six drone archetypes
+	/// (Scout, Shield, Bomber, Sniper, Swarm and the Boss Queen on every third wave). Drones orbit
+	/// the real-world player position, fire visible bolts that hurt the player through
+	/// <see cref="OnPlayerDamage"/>, and award XP / coins / score through <see cref="OnKill"/>.
 	/// </summary>
 	public class SoloDirector : MonoBehaviour
 	{
+		public const int FinalWave = 10;
+
 		public int Wave { get; private set; }
 		public int Score { get; private set; }
 		public int AliveCount { get { return drones.Count; } }
-		public bool BossActive { get; private set; }
+		public bool BossActive { get { return boss != null; } }
+		public float BossHealth01 { get { return boss != null && boss.maxHp > 0f ? Mathf.Clamp01(boss.hp / boss.maxHp) : 0f; } }
 		public string StatusText { get; private set; } = "";
+		public bool Running { get { return running; } }
+		public bool Finished { get; private set; }
+		public bool BetweenWaves { get { return running && drones.Count == 0 && !Finished; } }
+		public float NextWaveIn { get { return nextWaveAt > 0f ? Mathf.Max(0f, nextWaveAt - Time.unscaledTime) : 0f; } }
+		public int TotalKills { get; private set; }
+
+		// Callbacks wired by PhantomSingle (all optional).
+		public Action<DroneArchetype, int, Vector3> OnKill;
+		public Action<float, Vector3> OnPlayerDamage;
+		public Action<int, bool> OnWaveStart;
+		public Action OnAllWavesCleared;
 
 		private class DroneUnit
 		{
@@ -27,154 +45,409 @@ namespace ShootAR.Phantom
 			public float speed;
 			public float orbitAngle;
 			public float orbitRadius;
+			public float height;
 			public float shootAt;
+			public float shootInterval;
+			public float radius;
+			public bool bobbing;
+		}
+
+		private class EnemyShot
+		{
+			public GameObject go;
+			public Vector3 from, to;
+			public float t, duration, damage;
+			public bool resolved;
 		}
 
 		private readonly List<DroneUnit> drones = new List<DroneUnit>();
+		private readonly List<EnemyShot> shots = new List<EnemyShot>();
 		private Transform targetCam;
 		private Transform worldRoot;
+		private DroneUnit boss;
 		private float nextWaveAt;
 		private bool running;
+		private bool paused;
+		private Vector3 lastCenter;
+		private bool hasCenter;
 
 		public void StartSolo(Transform world, Transform cameraT) {
-			worldRoot = world;
+			worldRoot = world != null ? world : (cameraT != null ? cameraT.root : null);
 			targetCam = cameraT;
 			Wave = 0;
 			Score = 0;
+			TotalKills = 0;
+			Finished = false;
+			paused = false;
 			running = true;
+			nextWaveAt = 0f;
+			hasCenter = false;
 			ClearAll();
 			SpawnNextWave();
 		}
 
 		public void StopSolo() {
 			running = false;
+			paused = false;
 			ClearAll();
 		}
+
+		/// <summary>Temporarily freeze combat (pause overlays / loading). Wave timers and shots stop too.</summary>
+		public void SetPaused(bool value) { paused = value; }
 
 		private void ClearAll() {
 			for (int i = 0; i < drones.Count; i++) {
 				if (drones[i].go != null) Destroy(drones[i].go);
 			}
 			drones.Clear();
-			BossActive = false;
+			boss = null;
+			for (int i = 0; i < shots.Count; i++) {
+				if (shots[i].go != null) Destroy(shots[i].go);
+			}
+			shots.Clear();
 		}
 
+		// ==================================================================
+		// Wave composition
+		// ==================================================================
 		private void SpawnNextWave() {
+			if (!running) return;
 			Wave++;
-			bool isBossWave = (Wave % 3 == 0);
+			nextWaveAt = 0f;
+			bool isBossWave = Wave % 3 == 0;
 			if (isBossWave) {
-				SpawnDrone(DroneArchetype.BossQueen);
-				SpawnDrone(DroneArchetype.Scout);
-				SpawnDrone(DroneArchetype.Scout);
-				BossActive = true;
-				StatusText = "WAVE " + Wave + "  ·  BOSS DRONE QUEEN";
-			} else {
-				BossActive = false;
-				int count = Mathf.Min(8, 2 + Wave);
-				for (int i = 0; i < count; i++) {
-					DroneArchetype k = (i % 3 == 0 && Wave >= 2) ? DroneArchetype.Shield : ((i % 4 == 0 && Wave >= 2) ? DroneArchetype.Bomber : DroneArchetype.Scout);
-					SpawnDrone(k);
+				boss = SpawnDrone(DroneArchetype.BossQueen);
+				int guards = Wave >= 9 ? 3 : 2;
+				for (int i = 0; i < guards; i++) {
+					if (Wave >= 6 && i == 0) SpawnDrone(DroneArchetype.Sniper);
+					else SpawnDrone(i % 2 == 0 ? DroneArchetype.Shield : DroneArchetype.Scout);
 				}
-				StatusText = "WAVE " + Wave + "  ·  " + drones.Count + " DRONE";
+				StatusText = "WAVE " + Wave + " / " + FinalWave + "  ·  BOSS DRONE QUEEN";
+			}
+			else {
+				boss = null;
+				int budget = Mathf.Min(11, 3 + Wave);
+				int spawned = 0;
+				int i = 0;
+				while (spawned < budget) {
+					DroneArchetype k = PickArchetype(i, spawned, budget);
+					if (k == DroneArchetype.Swarm) {
+						// Swarm arrives as a tight pair (counts as one budget slot).
+						SpawnDrone(DroneArchetype.Swarm);
+						SpawnDrone(DroneArchetype.Swarm);
+						spawned += 1;
+					}
+					else {
+						SpawnDrone(k);
+						spawned += 1;
+					}
+					i++;
+				}
+				StatusText = "WAVE " + Wave + " / " + FinalWave + "  ·  " + drones.Count + " DRONE";
 			}
 			PhantomAudio.PlayAux("match_start", 0.8f);
+			if (OnWaveStart != null) OnWaveStart(Wave, isBossWave);
 		}
 
-		private void SpawnDrone(DroneArchetype kind) {
-			if (worldRoot == null) return;
-			float angle = Random.Range(0f, Mathf.PI * 2f);
-			float radius = kind == DroneArchetype.BossQueen ? 8.5f : Random.Range(5.5f, 9.5f);
-			float y = kind == DroneArchetype.BossQueen ? 2.2f : Random.Range(1.25f, 2.0f);
-			Vector3 pos = new Vector3(Mathf.Sin(angle) * radius, y, Mathf.Cos(angle) * radius);
-
-			var go = GameObject.CreatePrimitive(kind == DroneArchetype.BossQueen ? PrimitiveType.Sphere : PrimitiveType.Cube);
-			go.name = "Drone_" + kind;
-			var col = go.GetComponent<Collider>();
-			if (col != null) Destroy(col);
-			go.transform.SetParent(worldRoot, false);
-			go.transform.position = pos;
-
-			float sz = kind == DroneArchetype.BossQueen ? 1.15f : (kind == DroneArchetype.Shield ? 0.62f : 0.46f);
-			go.transform.localScale = Vector3.one * sz;
-			Color c = kind == DroneArchetype.BossQueen ? PhantomTheme.Purple :
-				(kind == DroneArchetype.Shield ? PhantomTheme.Cyan :
-				(kind == DroneArchetype.Bomber ? PhantomTheme.Danger : PhantomTheme.Yellow));
-			var r = go.GetComponent<Renderer>();
-			r.material = PhantomMaterials.Get(c);
-			r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-			r.receiveShadows = false;
-
-			float hp = kind == DroneArchetype.BossQueen ? 260f + Wave * 30f :
-				(kind == DroneArchetype.Shield ? 110f :
-				(kind == DroneArchetype.Bomber ? 55f : 65f));
-			float speed = kind == DroneArchetype.Bomber ? 2.1f : (kind == DroneArchetype.BossQueen ? 0.85f : 1.35f);
-
-			drones.Add(new DroneUnit {
-				kind = kind, go = go, pos = pos, hp = hp, maxHp = hp,
-				speed = speed, orbitAngle = angle, orbitRadius = radius,
-				shootAt = Time.unscaledTime + Random.Range(1.5f, 3.0f)
-			});
+		private DroneArchetype PickArchetype(int index, int spawned, int budget) {
+			if (Wave >= 2 && index == 0) return DroneArchetype.Shield;
+			if (Wave >= 2 && index == 2) return DroneArchetype.Bomber;
+			if (Wave >= 3 && index == 3) return DroneArchetype.Sniper;
+			if (Wave >= 4 && index == 4) return DroneArchetype.Swarm;
+			if (Wave >= 5 && index == 5) return DroneArchetype.Shield;
+			if (Wave >= 6 && index == 6) return DroneArchetype.Bomber;
+			if (Wave >= 7 && index == 7) return DroneArchetype.Sniper;
+			if (Wave >= 8 && index == 8) return DroneArchetype.Swarm;
+			return DroneArchetype.Scout;
 		}
 
-		/// <summary>Checks ray hit against active drones; returns true if a drone was hit.</summary>
+		private DroneUnit SpawnDrone(DroneArchetype kind) {
+			if (worldRoot == null && targetCam == null) return null;
+			float angle = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+			float radius, y, sz, hp, speed, rate;
+			Color c;
+			PrimitiveType shape = PrimitiveType.Cube;
+			switch (kind) {
+				case DroneArchetype.BossQueen:
+					radius = 8.0f; y = 2.3f; sz = 1.35f; hp = 620f + Wave * 90f; speed = 0.75f; rate = 2.1f;
+					c = PhantomTheme.Purple; shape = PrimitiveType.Sphere; break;
+				case DroneArchetype.Shield:
+					radius = UnityEngine.Random.Range(6.0f, 8.5f); y = 1.65f; sz = 0.72f; hp = 140f + Wave * 8f; speed = 1.05f; rate = 3.4f;
+					c = PhantomTheme.Cyan; break;
+				case DroneArchetype.Bomber:
+					radius = UnityEngine.Random.Range(7.5f, 9.5f); y = 1.35f; sz = 0.58f; hp = 70f + Wave * 5f; speed = 2.35f; rate = 0f;
+					c = PhantomTheme.Danger; break;
+				case DroneArchetype.Sniper:
+					radius = UnityEngine.Random.Range(9.5f, 12.0f); y = 2.15f; sz = 0.5f; hp = 85f + Wave * 6f; speed = 0.45f; rate = 3.2f;
+					c = PhantomTheme.Hex("FF8A3D"); shape = PrimitiveType.Capsule; break;
+				case DroneArchetype.Swarm:
+					radius = UnityEngine.Random.Range(4.2f, 6.4f); y = 1.2f; sz = 0.34f; hp = 34f + Wave * 3f; speed = 1.9f; rate = 2.6f;
+					c = PhantomTheme.Yellow; shape = PrimitiveType.Sphere; break;
+				default: // Scout
+					radius = UnityEngine.Random.Range(5.5f, 9.5f); y = 1.6f; sz = 0.5f; hp = 65f + Wave * 6f; speed = 1.45f; rate = 2.9f;
+					c = PhantomTheme.Yellow; break;
+			}
+
+			Vector3 pos = OrbitPoint(SpawnCenter(), angle, radius, y);
+			GameObject go = null;
+			if (worldRoot != null) {
+				go = GameObject.CreatePrimitive(shape);
+				go.name = "Drone_" + kind;
+				Collider col = go.GetComponent<Collider>();
+				if (col != null) Destroy(col);
+				go.transform.SetParent(worldRoot, false);
+				go.transform.position = pos;
+				go.transform.localScale = Vector3.one * sz;
+				Renderer r = go.GetComponent<Renderer>();
+				if (r != null) {
+					r.material = PhantomMaterials.Get(c);
+					r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+					r.receiveShadows = false;
+				}
+			}
+
+			float radiusHit = kind == DroneArchetype.BossQueen ? 1.05f : sz * 0.62f + 0.14f;
+			var d = new DroneUnit {
+				kind = kind, go = go, pos = pos, hp = hp, maxHp = hp, speed = speed,
+				orbitAngle = angle, orbitRadius = radius, height = y, radius = radiusHit,
+				shootAt = Time.unscaledTime + UnityEngine.Random.Range(1.4f, 2.6f),
+				shootInterval = rate, bobbing = UnityEngine.Random.Range(0f, 6.28f)
+			};
+			drones.Add(d);
+			return d;
+		}
+
+		private Vector3 SpawnCenter() {
+			if (targetCam != null) return new Vector3(targetCam.position.x, 0f, targetCam.position.z);
+			return Vector3.zero;
+		}
+
+		private static Vector3 OrbitPoint(Vector3 center, float angle, float radius, float y) {
+			return center + new Vector3(Mathf.Sin(angle) * radius, y, Mathf.Cos(angle) * radius);
+		}
+
+		// ==================================================================
+		// Player shooting against drones
+		// ==================================================================
+		/// <summary>Sphere-casts the shot against active drones. Returns true if any drone was hit.</summary>
 		public bool TryHit(Vector3 origin, Vector3 dir, float damage, string weaponId, out bool killed) {
 			killed = false;
-			float bestDist = 40f;
+			if (finishedShotLocked() || drones.Count == 0) return false;
+			if (dir.sqrMagnitude < 1e-6f) return false;
+			dir.Normalize();
+			float bestDist = 60f;
 			int bestIdx = -1;
 			for (int i = 0; i < drones.Count; i++) {
-				var d = drones[i];
-				float rad = d.kind == DroneArchetype.BossQueen ? 0.85f : 0.48f;
+				DroneUnit d = drones[i];
 				Vector3 to = d.pos - origin;
 				float proj = Vector3.Dot(to, dir);
 				if (proj < 0.2f || proj > bestDist) continue;
-				float perpSq = to.sqrMagnitude - proj * proj;
-				if (perpSq <= rad * rad) {
+				float perpSq = Mathf.Max(0f, to.sqrMagnitude - proj * proj);
+				if (perpSq <= d.radius * d.radius) {
 					bestDist = proj;
 					bestIdx = i;
 				}
 			}
 			if (bestIdx < 0) return false;
-			var hit = drones[bestIdx];
-			hit.hp -= damage;
+
+			DroneUnit hit = drones[bestIdx];
+			float dealt = damage;
+			if (hit.kind == DroneArchetype.Shield) dealt *= 0.72f; // frontal plating shrugs off some damage
+			hit.hp -= dealt;
 			if (hit.hp <= 0f) {
 				killed = true;
-				int pts = hit.kind == DroneArchetype.BossQueen ? 500 : 100;
+				int pts = ScoreFor(hit.kind);
 				Score += pts;
-				ProgressionStore.RecordKill(weaponId, hit.kind == DroneArchetype.BossQueen);
-				PhantomAudio.PlayAux3D("kill_confirm", hit.pos, 0.9f, 1f, 2f, 30f);
+				TotalKills++;
+				DroneArchetype k = hit.kind;
+				Vector3 deathPos = hit.pos;
+				bool wasBoss = k == DroneArchetype.BossQueen;
+				ProgressionStore.RecordKill(weaponId, false);
+				PhantomAudio.PlayAux3D("kill_confirm", deathPos, 0.9f, 1f, 2f, 30f);
+				if (wasBoss) PhantomAudio.PlayAux("victory", 0.55f);
 				if (hit.go != null) Destroy(hit.go);
 				drones.RemoveAt(bestIdx);
-				if (drones.Count == 0) {
-					BossActive = false;
-					nextWaveAt = Time.unscaledTime + 3.0f;
-					StatusText = "HOÀN THÀNH WAVE " + Wave + "!";
-				}
-			} else {
-				PhantomAudio.PlayAux("hit_target", 0.8f, 1.05f);
+				if (hit == boss) boss = FindBoss();
+				if (OnKill != null) OnKill(k, pts, deathPos);
+				HandleWaveCleared();
+			}
+			else {
+				PhantomAudio.PlayAux("hit_target", 0.7f, 1.05f);
 			}
 			return true;
 		}
 
+		private bool finishedShotLocked() { return Finished; }
+
+		private DroneUnit FindBoss() {
+			for (int i = 0; i < drones.Count; i++) if (drones[i].kind == DroneArchetype.BossQueen) return drones[i];
+			return null;
+		}
+
+		private static int ScoreFor(DroneArchetype k) {
+			switch (k) {
+				case DroneArchetype.BossQueen: return 500;
+				case DroneArchetype.Sniper: return 150;
+				case DroneArchetype.Shield: return 120;
+				case DroneArchetype.Bomber: return 80;
+				case DroneArchetype.Swarm: return 50;
+				default: return 100;
+			}
+		}
+
+		private void HandleWaveCleared() {
+			if (drones.Count > 0) return;
+			boss = null;
+			if (Wave >= FinalWave) {
+				Finished = true;
+				StatusText = "HOÀN THÀNH " + FinalWave + " WAVE!";
+				nextWaveAt = 0f;
+				PhantomAudio.PlayAux("victory", 0.9f);
+				if (OnAllWavesCleared != null) OnAllWavesCleared();
+			}
+			else {
+				nextWaveAt = Time.unscaledTime + 3.0f;
+				StatusText = "HOÀN THÀNH WAVE " + Wave + "  ·  WAVE " + (Wave + 1) + " SAU " + Mathf.CeilToInt(NextWaveIn) + "s";
+				PhantomAudio.PlayAux("ui_notify", 0.75f);
+			}
+		}
+
+		// ==================================================================
+		// Per-frame drone AI + enemy projectiles
+		// ==================================================================
 		private void Update() {
 			if (!running || targetCam == null) return;
+			if (Time.timeScale <= 0f) return;
 			float dt = Time.unscaledDeltaTime;
+			if (dt <= 0f) return;
 			float now = Time.unscaledTime;
-			if (drones.Count == 0 && now >= nextWaveAt && nextWaveAt > 0f) {
-				nextWaveAt = 0f;
+			Vector3 playerPos = targetCam.position;
+			Vector3 center = new Vector3(playerPos.x, 0f, playerPos.z);
+
+			if (drones.Count == 0 && !Finished && nextWaveAt > 0f && now >= nextWaveAt) {
 				SpawnNextWave();
 			}
-			Vector3 center = new Vector3(targetCam.position.x, 0f, targetCam.position.z);
-			for (int i = 0; i < drones.Count; i++) {
-				var d = drones[i];
-				d.orbitAngle += d.speed * 0.35f * dt;
-				if (d.kind == DroneArchetype.Bomber) d.orbitRadius = Mathf.Max(1.6f, d.orbitRadius - 0.55f * dt);
-				float bob = Mathf.Sin(now * 2.2f + i) * 0.22f;
-				d.pos = center + new Vector3(Mathf.Sin(d.orbitAngle) * d.orbitRadius, d.pos.y + bob * dt, Mathf.Cos(d.orbitAngle) * d.orbitRadius);
+
+			// ---- Drone movement & attacks ----
+			for (int i = drones.Count - 1; i >= 0; i--) {
+				DroneUnit d = drones[i];
+				if (d == null) { drones.RemoveAt(i); continue; }
+				float angSpeed = d.kind == DroneArchetype.Sniper ? 0.16f : (d.kind == DroneArchetype.Bomber ? 0.22f : 0.34f);
+				d.orbitAngle += d.speed * angSpeed * dt;
+				if (d.kind == DroneArchetype.Bomber) {
+					d.orbitRadius = Mathf.MoveTowards(d.orbitRadius, 0.9f, 1.25f * dt);
+					if (d.orbitRadius <= 1.05f) {
+						// Detonates next to the player.
+						Vector3 bp = d.pos;
+						Destroy(d.go);
+						drones.RemoveAt(i);
+						if (d == boss) boss = FindBoss();
+						ExplodeAt(bp, 1.5f);
+						HandleWaveCleared();
+						continue;
+					}
+				}
+
+				float bob = Mathf.Sin(now * 2.2f + d.bobbing) * 0.16f;
+				Vector3 orbit = OrbitPoint(center, d.orbitAngle, d.orbitRadius, d.height + bob);
+				d.pos = Vector3.Lerp(d.pos, orbit, Mathf.Clamp01(dt * (d.kind == DroneArchetype.BossQueen ? 2.2f : 4.5f)));
 				if (d.go != null) {
 					d.go.transform.position = d.pos;
-					d.go.transform.Rotate(0f, 65f * dt, 0f, Space.World);
+					if (d.kind == DroneArchetype.BossQueen) d.go.transform.Rotate(0f, 40f * dt, 0f, Space.World);
+					else d.go.transform.Rotate(70f * dt, 110f * dt, 35f * dt, Space.World);
+				}
+
+				if (d.shootInterval > 0f && now >= d.shootAt) {
+					Vector3 toPlayer = (playerPos - d.pos);
+					float dist = toPlayer.magnitude;
+					if (dist <= (d.kind == DroneArchetype.Sniper ? 16f : 13f)) {
+						d.shootAt = now + d.shootInterval * UnityEngine.Random.Range(0.85f, 1.2f);
+						FireBolt(d, playerPos + UnityEngine.Vector3.up * -0.25f, now);
+					}
+					else d.shootAt = now + 0.5f;
 				}
 			}
+
+			// ---- Enemy projectiles ----
+			for (int i = shots.Count - 1; i >= 0; i--) {
+				EnemyShot s = shots[i];
+				s.t += dt / Mathf.Max(0.05f, s.duration);
+				float k = Mathf.Clamp01(s.t);
+				Vector3 p = Vector3.Lerp(s.from, s.to, k);
+				if (s.go != null) s.go.transform.position = p;
+				if (k >= 1f) {
+					if (!s.resolved) {
+						s.resolved = true;
+						DamagePlayer(s.damage, s.to);
+					}
+					if (s.go != null) Destroy(s.go);
+					shots.RemoveAt(i);
+				}
+			}
+
+			// Update "next wave in Xs" countdown text while waiting.
+			if (drones.Count == 0 && !Finished && nextWaveAt > 0f) {
+				StatusText = "HOÀN THÀNH WAVE " + Wave + "  ·  WAVE " + (Wave + 1) + " SAU " + Mathf.CeilToInt(NextWaveIn) + "s";
+			}
+		}
+
+		private void FireBolt(DroneUnit d, Vector3 target, float now) {
+			float dmg;
+			float speed;
+			Color col;
+			switch (d.kind) {
+				case DroneArchetype.BossQueen: dmg = 1.0f; speed = 8.5f; col = PhantomTheme.Purple; break;
+				case DroneArchetype.Sniper: dmg = 1.25f; speed = 15f; col = PhantomTheme.Hex("FF8A3D"); break;
+				case DroneArchetype.Shield: dmg = 0.75f; speed = 9f; col = PhantomTheme.Cyan; break;
+				case DroneArchetype.Swarm: dmg = 0.35f; speed = 9f; col = PhantomTheme.Yellow; break;
+				default: dmg = 0.6f; speed = 9f; col = PhantomTheme.Yellow; break;
+			}
+			PhantomAudio.PlayAux3D("enemy_shot", d.pos, 0.55f, 1.1f, 1.5f, 24f);
+
+			int bolts = d.kind == DroneArchetype.BossQueen ? 3 : 1;
+			for (int b = 0; b < bolts; b++) {
+				Vector3 to = target;
+				if (bolts > 1) {
+					Vector3 side = Vector3.Cross(Vector3.up, (target - d.pos).normalized);
+					to = target + side * ((b - 1) * 1.05f);
+				}
+				GameObject go = null;
+				Transform parent = worldRoot != null ? worldRoot : transform;
+				go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+				go.name = "SoloBolt";
+				Collider col2 = go.GetComponent<Collider>();
+				if (col2 != null) Destroy(col2);
+				go.transform.SetParent(parent, false);
+				go.transform.position = d.pos;
+				go.transform.localScale = Vector3.one * (d.kind == DroneArchetype.BossQueen ? 0.24f : 0.16f);
+				Renderer r = go.GetComponent<Renderer>();
+				if (r != null) { r.material = PhantomMaterials.Get(col); r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false; }
+				float dist = Vector3.Distance(d.pos, to);
+				shots.Add(new EnemyShot { go = go, from = d.pos, to = to, t = 0f, duration = Mathf.Max(0.12f, dist / speed), damage = dmg });
+			}
+		}
+
+		private void ExplodeAt(Vector3 pos, float damage) {
+			PhantomAudio.PlayAux3D("explosion", pos, 1f, 0.9f, 2f, 28f);
+			DamagePlayer(damage, pos);
+			// Small flash sphere for feedback.
+			if (worldRoot != null) {
+				GameObject fx = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+				fx.name = "SoloExplosion";
+				Collider c = fx.GetComponent<Collider>();
+				if (c != null) Destroy(c);
+				fx.transform.SetParent(worldRoot, false);
+				fx.transform.position = pos;
+				fx.transform.localScale = Vector3.one * 1.7f;
+				Renderer r = fx.GetComponent<Renderer>();
+				if (r != null) { r.material = PhantomMaterials.Get(PhantomTheme.WithAlpha(PhantomTheme.Danger, 0.5f)); r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; }
+				Destroy(fx, 0.16f);
+			}
+		}
+
+		private void DamagePlayer(float amount, Vector3 from) {
+			if (!running || amount <= 0f) return;
+			if (OnPlayerDamage != null) OnPlayerDamage(amount, from);
 		}
 	}
 }

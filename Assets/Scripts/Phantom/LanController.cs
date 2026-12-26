@@ -16,6 +16,7 @@ namespace ShootAR.Phantom
 		public bool Ready;
 		public bool Connected = true;
 		public bool IsHostClient;
+		public bool IsBot;
 		public bool Alive = true;
 		public float Height = Hitboxes.DefaultPlayerHeight;
 		public string WeaponId = "standard_pistol";
@@ -58,6 +59,7 @@ namespace ShootAR.Phantom
 		public int KillLimit = 15;
 		public float TimeLimitSec = 300f;
 		public int MaxPlayers = 8;
+		public int BotCount;
 		public int SnapshotHz = 12;
 		public bool LowEnd;
 		public bool DedicatedHost;
@@ -141,7 +143,7 @@ namespace ShootAR.Phantom
 		public int PlayerCount { get { return players.Count; } }
 		public bool HasOtherHumans {
 			get {
-				foreach (var kv in players) if (kv.Value != null && kv.Value.Id != SelfId && kv.Value.Connected) return true;
+				foreach (var kv in players) if (kv.Value != null && !kv.Value.IsBot && kv.Value.Id != SelfId && kv.Value.Connected) return true;
 				return false;
 			}
 		}
@@ -190,12 +192,12 @@ namespace ShootAR.Phantom
 		// ------------------------------------------------------------------
 		// Host / join
 		// ------------------------------------------------------------------
-		public ServerConfig BuildHostConfig(string roomName, string mode, int maxPlayers, int killLimit, float timeLimitSec, bool lowEnd, bool dedicated) {
+		public ServerConfig BuildHostConfig(string roomName, string mode, int maxPlayers, int killLimit, float timeLimitSec, bool lowEnd, bool dedicated, int botCount = 0) {
 			var cfg = new ServerConfig {
 				RoomCode = NetRandom.RoomCode(),
 				RoomName = string.IsNullOrEmpty(roomName) ? "Đấu Trường Phantom" : roomName,
 				HostName = PhantomSettings.PlayerName,
-				Mode = mode, MaxPlayers = maxPlayers, KillLimit = killLimit, TimeLimitSec = timeLimitSec,
+				Mode = mode, MaxPlayers = maxPlayers, BotCount = botCount, KillLimit = killLimit, TimeLimitSec = timeLimitSec,
 				LowEndMode = lowEnd, DedicatedHost = dedicated,
 				SnapshotHz = lowEnd ? 8 : 12, RespawnSec = 3f, FriendlyFire = mode == "ffa" || mode == "gungame",
 				RequireAllReady = true
@@ -588,6 +590,7 @@ namespace ShootAR.Phantom
 			KillLimit = Json.GetInt(c, "killLimit", KillLimit);
 			TimeLimitSec = Json.GetFloat(c, "timeLimit", TimeLimitSec);
 			MaxPlayers = Json.GetInt(c, "maxPlayers", MaxPlayers);
+			BotCount = Json.GetInt(c, "botCount", BotCount);
 			SnapshotHz = Json.GetInt(c, "snapshotHz", SnapshotHz);
 			LowEnd = Json.GetBool(c, "lowEnd", LowEnd);
 			DedicatedHost = Json.GetBool(c, "dedicatedHost", DedicatedHost);
@@ -620,6 +623,7 @@ namespace ShootAR.Phantom
 				lp.WeaponId = Json.GetString(d, "weaponId", lp.WeaponId);
 				lp.Ready = Json.GetBool(d, "ready", lp.Ready);
 				lp.Connected = Json.GetBool(d, "connected", true);
+				lp.IsBot = Json.GetBool(d, "isBot", lp.IsBot);
 				lp.IsHostClient = Json.GetBool(d, "isHostClient", lp.IsHostClient);
 				if (d.ContainsKey("score")) lp.Score = Json.GetInt(d, "score", lp.Score);
 				if (d.ContainsKey("kills")) lp.Kills = Json.GetInt(d, "kills", lp.Kills);
@@ -670,12 +674,13 @@ namespace ShootAR.Phantom
 			lp.Alive = sp.Alive; lp.Height = sp.Height; lp.Pos = sp.Pos; lp.Yaw = sp.Yaw; lp.Pitch = sp.Pitch;
 			lp.Health = sp.Health; lp.Armor = sp.Armor; lp.Score = sp.Score; lp.Kills = sp.Kills; lp.Deaths = sp.Deaths;
 			lp.RespawnIn = sp.RespawnIn; lp.Reloading = sp.Reloading; lp.Connected = true;
+			lp.IsBot = sp.IsBot; lp.IsHostClient = sp.IsHostClient;
 		}
 
 		private static LanPlayer ReadSnapshotPlayer(Dictionary<string, object> d) {
 			if (d == null) return null;
 			var sp = new LanPlayer {
-				Id = Json.GetString(d, "id", ""), Name = Json.GetString(d, "name", "Player"),
+				Id = Json.GetString(d, "id", Json.GetString(d, "playerId", "")), Name = Json.GetString(d, "name", "Player"),
 				Slot = Json.GetInt(d, "slot", 0), Team = Json.GetInt(d, "team", 0),
 				WeaponId = Json.GetString(d, "weaponId", WeaponCatalog.DefaultId),
 				Alive = Json.GetBool(d, "alive", true),
@@ -687,7 +692,8 @@ namespace ShootAR.Phantom
 				RespawnIn = Json.GetFloat(d, "respawnIn", 0f), Reloading = Json.GetBool(d, "reloading", false),
 				Connected = Json.GetBool(d, "connected", true),
 				Mag = Json.GetInt(d, "mag", 0), Reserve = Json.GetInt(d, "reserve", 0),
-				Ready = Json.GetBool(d, "ready", false), IsHostClient = Json.GetBool(d, "isHostClient", false)
+				Ready = Json.GetBool(d, "ready", false), IsHostClient = Json.GetBool(d, "isHostClient", false),
+				IsBot = Json.GetBool(d, "isBot", false)
 			};
 			if (sp.Id.Length == 0) return null;
 			Vector3 pos; if (TryVec3(d.ContainsKey("pos") ? d["pos"] : null, out pos)) sp.Pos = pos;

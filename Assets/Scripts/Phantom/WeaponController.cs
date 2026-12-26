@@ -33,6 +33,17 @@ namespace ShootAR.Phantom
 
 		public string WeaponId { get { return Spec != null ? Spec.Id : ""; } }
 
+		/// <summary>Optional single-player hit hook: (aim direction, damage, weaponId) =&gt; true when the shot is consumed.</summary>
+		public System.Func<Vector3, float, string, bool> CustomHit;
+
+		// ---- Gunsmith effective stats (base spec + purchased upgrade level) ----
+		public int EffMagazine { get { return Spec == null ? 0 : ProgressionStore.UpgradedMagazine(Spec.Magazine, Spec.Id); } }
+		public int EffMaxReserve { get { return Spec == null ? 0 : ProgressionStore.UpgradedReserve(Spec.MaxReserve, Spec.Id); } }
+		public float EffReloadTime { get { return Spec == null ? 0f : ProgressionStore.UpgradedReloadTime(Spec.ReloadTime, Spec.Id); } }
+		public float EffFireRate { get { return Spec == null ? 1f : ProgressionStore.UpgradedFireRate(Spec.FireRate, Spec.Id); } }
+		public float EffDamage { get { return Spec == null ? 0f : ProgressionStore.UpgradedDamage(Spec.Damage, Spec.Id); } }
+		public int UpgradeLevel { get { return Spec == null ? 0 : ProgressionStore.WeaponUpgradeLevel(Spec.Id); } }
+
 		public void Setup(Player p, Camera c, string weaponId) {
 			player = p;
 			cam = c;
@@ -47,12 +58,12 @@ namespace ShootAR.Phantom
 			reloading = false;
 			nextFireAt = 0f;
 			if (fullAmmo) {
-				Mag = spec.Magazine;
-				Reserve = spec.MaxReserve;
+				Mag = EffMagazine;
+				Reserve = EffMaxReserve;
 			}
 			else {
-				Mag = Mathf.Min(Mag, spec.Magazine);
-				Reserve = Mathf.Min(Mathf.Max(Reserve, 0), spec.MaxReserve);
+				Mag = Mathf.Min(Mag, EffMagazine);
+				Reserve = Mathf.Min(Mathf.Max(Reserve, 0), EffMaxReserve);
 			}
 			PhantomSettings.LastWeapon = spec.Id;
 			PlayerPrefs.SetString("phantom.lastweapon", spec.Id);
@@ -70,7 +81,7 @@ namespace ShootAR.Phantom
 			if (!firstSyncDone) {
 				// GameManager.Start() granted starting ammo (level * 15). Fold it into reserve as a bonus.
 				int bonus = Mathf.Clamp(player.Ammo, 0, 999);
-				Reserve = Spec.MaxReserve + Mathf.Max(0, bonus);
+				Reserve = EffMaxReserve + Mathf.Max(0, bonus);
 				firstSyncDone = true;
 			}
 			player.Ammo = Mag + Reserve;
@@ -87,7 +98,7 @@ namespace ShootAR.Phantom
 			// Detect external ammo changes made by the legacy Capsule pickups (+10 to Player.Ammo).
 			if (firstSyncDone && player.Ammo != lastSyncedAmmo) {
 				int delta = player.Ammo - lastSyncedAmmo;
-				if (delta > 0) Reserve = Mathf.Min(Reserve + delta, Spec.MaxReserve + 90);
+				if (delta > 0) Reserve = Mathf.Min(Reserve + delta, EffMaxReserve + 90);
 				lastSyncedAmmo = Mag + Reserve;
 				player.Ammo = Mag + Reserve;
 				lastSyncedAmmo = player.Ammo;
@@ -95,7 +106,7 @@ namespace ShootAR.Phantom
 
 			// Reload completion.
 			if (reloading && now >= reloadEnd) {
-				int need = Spec.Magazine - Mag;
+				int need = EffMagazine - Mag;
 				int take = Mathf.Min(need, Reserve);
 				Mag += take; Reserve -= take;
 				reloading = false;
@@ -144,14 +155,14 @@ namespace ShootAR.Phantom
 				// If the magazine held fewer rounds than a full burst, stop after what is loaded.
 				burstLeft = rounds - 1;
 				burstNextAt = now + Mathf.Max(0.02f, Spec.BurstInterval);
-				nextFireAt = now + 1f / Mathf.Max(0.05f, Spec.FireRate);
+				nextFireAt = now + 1f / Mathf.Max(0.05f, EffFireRate);
 				if (Mag <= 0) StartReload();
 				return true;
 			}
 			Mag -= 1;
 			SyncLegacyAmmo();
 			FireRound(1f);
-			nextFireAt = now + 1f / Mathf.Max(0.05f, Spec.FireRate);
+			nextFireAt = now + 1f / Mathf.Max(0.05f, EffFireRate);
 			if (Mag <= 0 && Reserve > 0) StartReload();
 			return true;
 		}
@@ -163,8 +174,14 @@ namespace ShootAR.Phantom
 			TotalShots++;
 			for (int i = 0; i < Mathf.Max(1, Spec.Pellets); i++) {
 				Vector3 dir = AimWithSpread(Spec.SpreadDeg);
-				Quaternion rot = Quaternion.LookRotation(dir, Vector3.up);
-				if (player != null) player.SpawnBullet(rot);
+				bool consumed = false;
+				if (CustomHit != null) {
+					try { consumed = CustomHit(dir, EffDamage, Spec.Id); } catch (System.Exception) { consumed = false; }
+				}
+				if (!consumed && player != null) {
+					Quaternion rot = Quaternion.LookRotation(dir, Vector3.up);
+					player.SpawnBullet(rot);
+				}
 			}
 			if (viewModel != null) {
 				float recoil = Mathf.Clamp(Spec.Recoil / 4.5f, 0.25f, 1.6f);
@@ -187,10 +204,10 @@ namespace ShootAR.Phantom
 
 		public bool StartReload() {
 			if (Spec == null || reloading) return false;
-			if (Mag >= Spec.Magazine) { PhantomAudio.PlayAux("ui_toggle", 0.5f); return false; }
+			if (Mag >= EffMagazine) { PhantomAudio.PlayAux("ui_toggle", 0.5f); return false; }
 			if (Reserve <= 0) { PhantomAudio.PlayAux("ui_error", 0.6f); return false; }
 			reloading = true;
-			reloadTotal = Spec.ReloadTime;
+			reloadTotal = EffReloadTime;
 			reloadEnd = Time.time + reloadTotal;
 			burstLeft = 0;
 			PhantomAudio.PlayReload(Spec.Id);

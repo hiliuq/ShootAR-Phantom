@@ -33,6 +33,7 @@ namespace ShootAR.Phantom
 		private string hostRoomName = "Đấu Trường Phantom";
 		private string hostMode = "ffa";
 		private int hostMaxPlayers = 8;
+		private int hostBotCount;
 		private int hostKillLimit = 15;
 		private float hostTimeLimit = 300f;
 		private bool hostLowEnd;
@@ -48,6 +49,22 @@ namespace ShootAR.Phantom
 
 		// Settings
 		private Text masterVal, musicVal, sfxVal, sensVal, nameHint;
+
+		// Tutorial overlay (shown automatically on first launch, replayable from Home).
+		private RectTransform tutorialRoot;
+		private int tutorialStep;
+		private static readonly string[] TutorialTitles = {
+			"01  ·  DI CHUYỂN THỰC TẾ",
+			"02  ·  NGẮM & BẮN",
+			"03  ·  CHẾ ĐỘ CHƠI",
+			"04  ·  TIẾN TRÌNH & XUỞNG SÚNG"
+		};
+		private static readonly string[] TutorialBodies = {
+			"Bước đi ngoài đời thật để nhân vật di chuyển trong sân AR (cảm biến bước chân PDR + GPS).\n\nXoay người / xoay điện thoại để xoay góc nhìn. Ngẩng lên hoặc cúi xuống để ngắm theo chiều cao thật.\n\nĐiện thoại không có ARCore vẫn chạy: camera thật làm nền, sân đấu vẽ chồng lên không gian quanh bạn.",
+			"Giữ nút BẮN để xả đạn tự động · bấm NẠP ĐẠN khi hết băng.\n\nNút 1X / 2X / 4X đổi mức thu phóng. Tâm ngắm đổi màu khi khóa mục tiêu.\n\nGóc dưới trái: LỰU ĐẠN, FLASH và KHÓI (mỗi loại có thời gian hồi). Tiếp tế rơi quanh sân: đạn, khiên, y tế, UAV — lại gần để nhặt.",
+			"CHƠI MỘT NGƯỜI: 10 wave, 6 loại drone (Scout, Khiên, Bomber, Bắn tỉa, Swarm) và Boss Drone Queen mỗi 3 wave.\n\nCHƠI LAN: Tự do, Đấu đội, Nhiễm, Cướp cờ, Súng tiến (23 khẩu).\n\nChủ phòng có thể thêm BOT tự động để lấp đầy phòng khi không đủ người.",
+			"Hạ địch nhận XP + xu; kết thúc trận nhận thưởng thêm. Lên cấp hoặc dùng xu để mở khóa 23 vũ khí.\n\nMỗi khẩu có hạng tinh thông (Đồng → Kim Cương) theo số lần hạ và 5 bậc nâng cấp trong Xưởng súng: tăng sát thương, băng đạn, dự trữ và tốc độ nạp.\n\nVào KHO VŨ KHÍ để xem chỉ số, mở khóa và nâng cấp."
+		};
 
 		// FPS overlay
 		private Text fpsLabel;
@@ -97,6 +114,7 @@ namespace ShootAR.Phantom
 			PendingScreen = "";
 			if (initial == "lobby" && lan.FullSession) { lanSub = "lobby"; Switch("lobby"); }
 			else Switch(string.IsNullOrEmpty(initial) ? "home" : initial);
+			if (PlayerPrefs.GetInt("phantom.tutorialDone", 0) == 0) ShowTutorial();
 		}
 
 		private void OnDestroy() {
@@ -389,7 +407,9 @@ namespace ShootAR.Phantom
 
 			float y3 = y2 + 100f + 26f;
 			var b3 = PhantomUI.Button(content, "BtnCodex", "KHO VŨ KHÍ", ButtonKind.Secondary, delegate { Switch("codex"); }, 28);
-			PhantomUI.Place((RectTransform)b3.transform, 0, 1, bx, -y3, bw, 74);
+			PhantomUI.Place((RectTransform)b3.transform, 0, 1, bx, -y3, 372, 74);
+			var bTut = PhantomUI.Button(content, "BtnTutorial", "HƯỚNG DẪN", ButtonKind.Secondary, delegate { ShowTutorial(); }, 26);
+			PhantomUI.Place((RectTransform)bTut.transform, 0, 1, bx + 386, -y3, 214, 74);
 			float y4 = y3 + 86f;
 			var b4 = PhantomUI.Button(content, "BtnSettings", "CÀI ĐẶT", ButtonKind.Secondary, delegate { Switch("settings"); }, 28);
 			PhantomUI.Place((RectTransform)b4.transform, 0, 1, bx, -y4, 292, 74);
@@ -433,6 +453,69 @@ namespace ShootAR.Phantom
 			var ver = PhantomUI.Label(content, "Version", "V" + PhantomSettings.Version + "  ·  HỆ ĐIỀU HÀNH ANDROID", 20, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.LowerRight);
 			PhantomUI.Place(ver.rectTransform, 1, 0, -64, 44, 400, 30);
 			NoticeBar();
+		}
+
+		// ==================================================================
+		// TUTORIAL OVERLAY
+		// ==================================================================
+		private void ShowTutorial() {
+			if (tutorialRoot == null) {
+				tutorialRoot = PhantomUI.Rect(canvas.transform, "TutorialRoot");
+				PhantomUI.Stretch(tutorialRoot);
+			}
+			tutorialRoot.SetAsLastSibling();
+			tutorialRoot.gameObject.SetActive(true);
+			if (tutorialStep < 0 || tutorialStep >= TutorialTitles.Length) tutorialStep = 0;
+			BuildTutorialPage();
+		}
+
+		private void CloseTutorial() {
+			if (tutorialRoot != null) {
+				PhantomUI.DestroyChildren(tutorialRoot);
+				tutorialRoot.gameObject.SetActive(false);
+			}
+			PlayerPrefs.SetInt("phantom.tutorialDone", 1);
+			PlayerPrefs.Save();
+		}
+
+		private void BuildTutorialPage() {
+			if (tutorialRoot == null) return;
+			PhantomUI.DestroyChildren(tutorialRoot);
+			var dim = PhantomUI.StretchImg(tutorialRoot, "TutDim", PhantomTheme.Solid, new Color(0.01f, 0.01f, 0.02f, 0.86f), true);
+			dim.raycastTarget = true;
+			var card = PhantomUI.Panel(tutorialRoot, "TutCard", PhantomTheme.Surface, PhantomTheme.Accent, false, 3f);
+			PhantomUI.Center(card, 0f, 0f, 1060f, 720f);
+
+			var tag = PhantomUI.Label(card, "Tag", "HƯỚNG DẪN PHANTOM  ·  " + (tutorialStep + 1) + " / " + TutorialTitles.Length, 20, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
+			PhantomUI.Place(tag.rectTransform, 0f, 1f, 44f, -32f, 700f, 28f);
+			var title = PhantomUI.Label(card, "Title", TutorialTitles[tutorialStep], 44, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperLeft);
+			PhantomUI.Place(title.rectTransform, 0f, 1f, 44f, -74f, 960f, 60f);
+			var rule = PhantomUI.Img(card, "Rule", PhantomTheme.Solid, PhantomTheme.Accent);
+			PhantomUI.Place(rule.rectTransform, 0f, 1f, 44f, -146f, 972f, 3f);
+			var body = PhantomUI.Label(card, "Body", TutorialBodies[tutorialStep], 26, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperLeft, true);
+			PhantomUI.Place(body.rectTransform, 0f, 1f, 44f, -176f, 972f, 390f);
+
+			// Progress dots.
+			for (int i = 0; i < TutorialTitles.Length; i++) {
+				var dot = PhantomUI.Img(card, "Dot" + i, PhantomTheme.Circle, i == tutorialStep ? PhantomTheme.AccentSoft : PhantomTheme.SurfaceLine);
+				PhantomUI.Place(dot.rectTransform, 0f, 0f, 46f + i * 26f, 52f, 14f, 14f);
+			}
+
+			var skip = PhantomUI.Button(card, "Skip", "BỎ QUA", ButtonKind.Ghost, delegate { CloseTutorial(); }, 22);
+			PhantomUI.Place((RectTransform)skip.transform, 1f, 0f, -360f, 30f, 180f, 72f);
+			if (tutorialStep > 0) {
+				var prev = PhantomUI.Button(card, "Prev", "◀  TRƯỚC", ButtonKind.Secondary, delegate {
+					tutorialStep = Mathf.Max(0, tutorialStep - 1);
+					BuildTutorialPage();
+				}, 24);
+				PhantomUI.Place((RectTransform)prev.transform, 1f, 0f, -180f, 30f, 190f, 72f);
+			}
+			bool last = tutorialStep >= TutorialTitles.Length - 1;
+			var next = PhantomUI.Button(card, "Next", last ? "BẮT ĐẦU   ▸" : "TIẾP THEO   ▸", last ? ButtonKind.Primary : ButtonKind.Cyan, delegate {
+				if (last) CloseTutorial();
+				else { tutorialStep++; BuildTutorialPage(); }
+			}, 26);
+			PhantomUI.Place((RectTransform)next.transform, 1f, 0f, -40f, 30f, 280f, 72f);
 		}
 
 		private void StatTile(Transform parent, float x, float y, float w, string big, string small) {
@@ -575,20 +658,24 @@ namespace ShootAR.Phantom
 			PhantomUI.Place(h2.rectTransform, 0, 1, 640, -36, 400, 28);
 
 			BuildStepper(card, "SỐ NGƯỜI TỐI ĐA", 640, -84, 110, delegate { return hostMaxPlayers.ToString(); },
-				delegate { if (hostMaxPlayers > 2) hostMaxPlayers--; }, delegate { if (hostMaxPlayers < 8) hostMaxPlayers++; });
-			BuildStepper(card, "GIỚI HẠN HẠ GỤC", 640, -176, 110, delegate { return hostKillLimit.ToString(); },
+				delegate { if (hostMaxPlayers > 2) { hostMaxPlayers--; if (hostBotCount > hostMaxPlayers - 1) hostBotCount = Mathf.Max(0, hostMaxPlayers - 1); } },
+				delegate { if (hostMaxPlayers < 8) hostMaxPlayers++; });
+			BuildStepper(card, "BOT TỰ ĐỘNG LẤP PHÒNG", 640, -176, 110, delegate { return hostBotCount.ToString(); },
+				delegate { if (hostBotCount > 0) hostBotCount--; },
+				delegate { if (hostBotCount < Mathf.Min(3, hostMaxPlayers - 1)) hostBotCount++; });
+			BuildStepper(card, "GIỚI HẠN HẠ GỤC", 640, -268, 110, delegate { return hostKillLimit.ToString(); },
 				delegate { if (hostKillLimit > 3) hostKillLimit -= 1; }, delegate { if (hostKillLimit < 50) hostKillLimit += 1; });
-			BuildStepper(card, "GIỚI HẠN THỜI GIAN", 640, -268, 110, delegate { return Mathf.RoundToInt(hostTimeLimit / 60f) + ":" + (Mathf.RoundToInt(hostTimeLimit) % 60 < 10 ? "0" : "") + (Mathf.RoundToInt(hostTimeLimit) % 60); },
+			BuildStepper(card, "GIỚI HẠN THỜI GIAN", 640, -360, 110, delegate { return Mathf.RoundToInt(hostTimeLimit / 60f) + ":" + (Mathf.RoundToInt(hostTimeLimit) % 60 < 10 ? "0" : "") + (Mathf.RoundToInt(hostTimeLimit) % 60); },
 				delegate { if (hostTimeLimit > 60f) hostTimeLimit -= 60f; }, delegate { if (hostTimeLimit < 900f) hostTimeLimit += 60f; });
 
 			var info = PhantomUI.Label(card, "Info",
 				"<color=#E7E7EA>DIỄN BIẾN TIẾP THEO</color>\n" +
 				"1 · Hệ thống tạo mã phòng 4 ký tự và địa chỉ LAN.\n" +
 				"2 · Điện thoại khác vào từ danh sách phòng hoặc nhập mã.\n" +
-				"3 · Mọi người chọn vũ khí và bấm SẴN SÀNG trong phòng chờ.\n" +
-				"4 · Bạn bấm BẮT ĐẦU TRẬN — điện thoại chủ phòng kiểm tra mọi phát bắn, va chạm, hạ gục và hồi sinh.",
-				21, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperLeft, true);
-			PhantomUI.Place(info.rectTransform, 0, 1, 640, -376, 540, 170);
+				"3 · Mọi người chọn vũ khí và bấm SẴN SÀNG; chủ phòng bấm BẮT ĐẦU TRẬN.\n" +
+				"4 · BOT tự động chiếm chỗ trống khi vào trận (máy chủ điều khiển).",
+				19, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperLeft, true);
+			PhantomUI.Place(info.rectTransform, 0, 1, 640, -480, 540, 140);
 
 			var back = PhantomUI.Button(card, "BackChoose", "◀  QUAY LẠI", ButtonKind.Ghost, delegate { lanSub = "choose"; Switch("lan"); }, 24);
 			PhantomUI.Place((RectTransform)back.transform, 0, 0, 44, 40, 220, 70);
@@ -638,7 +725,7 @@ namespace ShootAR.Phantom
 			PhantomSettings.PlayerName = PhantomSettings.PlayerName;
 			PhantomSettings.Save();
 			// Dedicated host does not use the local viewmodel/arena, but still holds a loopback player slot.
-			var cfg = lan.BuildHostConfig(hostRoomName, hostMode, hostMaxPlayers, hostKillLimit, hostTimeLimit, hostLowEnd, hostDedicated);
+			var cfg = lan.BuildHostConfig(hostRoomName, hostMode, hostMaxPlayers, hostKillLimit, hostTimeLimit, hostLowEnd, hostDedicated, hostBotCount);
 			if (!lan.StartHostSession(cfg, PhantomSettings.PlayerName, ProgressionStore.NormalizeEquipped(PhantomSettings.LastWeapon), out err, heightM)) {
 				notice = "Không mở được phòng: " + (err ?? "cổng bận / không có mạng");
 				noticeAt = Time.unscaledTime;
@@ -890,10 +977,10 @@ namespace ShootAR.Phantom
 				stripe.rectTransform.pivot = new Vector2(0, 0.5f); stripe.rectTransform.offsetMin = new Vector2(0, 0); stripe.rectTransform.offsetMax = new Vector2(8, 0);
 				var pn = PhantomUI.Label(row, "Name", p.Name + (p.Id == lan.SelfId ? "  (BẠN)" : ""), 26, p.Connected ? PhantomTheme.Text : PhantomTheme.Faint, PhantomTheme.Bold, TextAnchor.LowerLeft);
 				PhantomUI.Place(pn.rectTransform, 0, 0.5f, 24, 10, 330, 34);
-				string tag = (p.IsHostClient ? "CHỦ PHÒNG  ·  " : "") + WeaponName(p.WeaponId) + (p.Connected ? "" : "  ·  MẤT KẾT NỐI");
+				string tag = (p.IsBot ? "BOT  ·  " : (p.IsHostClient ? "CHỦ PHÒNG  ·  " : "")) + WeaponName(p.WeaponId) + (p.Connected ? "" : "  ·  MẤT KẾT NỐI");
 				var pw = PhantomUI.Label(row, "Weapon", tag, 18, p.Connected ? PhantomTheme.Dim : PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.UpperLeft);
 				PhantomUI.Place(pw.rectTransform, 0, 0.5f, 24, -16, 360, 26);
-				var readyT = PhantomUI.Label(row, "Ready", !p.Connected ? "…" : (p.Ready ? "SẴN SÀNG" : "CHƯA SẴN SÀNG"), 21, p.Ready ? PhantomTheme.Green : PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.MiddleRight);
+				var readyT = PhantomUI.Label(row, "Ready", p.IsBot ? "MÁY CHỦ ĐIỀU KHIỂN" : (!p.Connected ? "…" : (p.Ready ? "SẴN SÀNG" : "CHƯA SẴN SÀNG")), 21, p.Ready ? PhantomTheme.Green : PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.MiddleRight);
 				PhantomUI.Place(readyT.rectTransform, 1, 0.5f, -20, 0, 190, 30);
 				ry -= 94f;
 			}
