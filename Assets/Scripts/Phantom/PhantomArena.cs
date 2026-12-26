@@ -1221,7 +1221,6 @@ namespace ShootAR.Phantom
 				vm = WeaponViewModel.Attach(camT, ws.Id, 0.95f);
 				vm.SetLowEnd(PhantomSettings.LowEnd);
 			}
-			PhantomSettings.LastWeapon = ws.Id;
 		}
 
 		private void ApplyQualitySettings() {

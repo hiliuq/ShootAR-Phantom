@@ -446,8 +446,8 @@ namespace ShootAR.Phantom
 			int secs = Mathf.CeilToInt(Mathf.Max(0f, timeLeft));
 			timerText.text = (secs / 60).ToString("00") + ":" + (secs % 60).ToString("00");
 			timerText.color = (timeLeft <= 15f && lan.Phase == "playing") ? PhantomTheme.Danger : PhantomTheme.Text;
-			modeText.text = lan.Mode == "tdm" ? "ĐẤU ĐỘI" : (lan.Mode == "ctf" ? "CƯỚP CỜ" : (lan.Mode == "infection" ? "NHIỄM" : "TỰ DO"));
-			modeText.color = lan.Mode == "infection" ? PhantomTheme.Danger : (lan.Mode == "ctf" ? PhantomTheme.Yellow : PhantomTheme.Cyan);
+			modeText.text = lan.Mode == "tdm" ? "ĐẤU ĐỘI" : (lan.Mode == "ctf" ? "CƯỚP CỜ" : (lan.Mode == "infection" ? "NHIỄM" : (lan.Mode == "gungame" ? "SÚNG TIẾN" : "TỰ DO")));
+			modeText.color = lan.Mode == "infection" ? PhantomTheme.Danger : (lan.Mode == "ctf" ? PhantomTheme.Yellow : (lan.Mode == "gungame" ? PhantomTheme.AccentSoft : PhantomTheme.Cyan));
 			if (lan.Mode == "ctf") {
 				modeText2.text = "ĐIỂM " + lan.CtfScores[0] + " - " + lan.CtfScores[1] + " · MỤC TIÊU " + lan.CaptureLimit;
 				modeText2.color = PhantomTheme.Yellow;
@@ -458,6 +458,13 @@ namespace ShootAR.Phantom
 				foreach (var op in lan.Players) if (op.Team == 0) survivors++;
 				modeText2.text = (infectedSelf ? "BẠN LÀ NHIỄM · LÂY LAN" : "SINH TỒN · CÒN " + survivors + " NGƯỜI");
 				modeText2.color = infectedSelf ? PhantomTheme.Danger : PhantomTheme.Green;
+			}
+			else if (lan.Mode == "gungame") {
+				int gi = System.Array.IndexOf(ServerConfig.GunGameLadder, curWeapon);
+				modeText2.text = gi >= 0
+					? "KHẨU " + (gi + 1) + " / " + ServerConfig.GunGameLadder.Length + "  ·  " + (spec != null ? spec.Name.ToUpperInvariant() : curWeapon.ToUpperInvariant())
+					: "HẠ ĐỊCH ĐỂ ĐỔI SÚNG";
+				modeText2.color = PhantomTheme.AccentSoft;
 			}
 			else {
 				modeText2.text = "GIỚI HẠN " + lan.KillLimit + " · " + lan.PlayerCount + " NGƯỜI";

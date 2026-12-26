@@ -543,14 +543,18 @@ namespace ShootAR.Phantom
 					PhantomUI.SetButtonLabel(modeBtn, "NHIỄM  ·  1 kẻ nhiễm săn người sống"); PhantomUI.SetButtonKind(modeBtn, ButtonKind.Danger);
 					hint = "NHIỄM: 1 người nhiễm săn người sống; trúng đạn sẽ bị lây nhiễm.";
 				}
-				else {
+				else if (hostMode == "ctf") {
 					PhantomUI.SetButtonLabel(modeBtn, "CƯỚP CỜ  ·  mang cờ địch về căn cứ"); PhantomUI.SetButtonKind(modeBtn, ButtonKind.Secondary);
 					hint = "CƯỚP CỜ: lấy cờ địch mang về căn cứ đội mình (3 lần thắng).";
+				}
+				else {
+					PhantomUI.SetButtonLabel(modeBtn, "SÚNG TIẾN  ·  hạ địch để đổi súng"); PhantomUI.SetButtonKind(modeBtn, ButtonKind.Primary);
+					hint = "SÚNG TIẾN (GUN GAME): mỗi mạng hạ tự đổi sang khẩu kế tiếp trong 23 khẩu; hạ bằng khẩu cuối để thắng.";
 				}
 				modeHint.text = hint;
 			};
 			modeBtn.onClick.AddListener(delegate {
-				hostMode = hostMode == "ffa" ? "tdm" : (hostMode == "tdm" ? "infection" : (hostMode == "infection" ? "ctf" : "ffa"));
+				hostMode = hostMode == "ffa" ? "tdm" : (hostMode == "tdm" ? "infection" : (hostMode == "infection" ? "ctf" : (hostMode == "ctf" ? "gungame" : "ffa")));
 				refreshMode();
 			});
 			refreshMode();
@@ -851,7 +855,8 @@ namespace ShootAR.Phantom
 			var hname = PhantomUI.Label(content, "RoomTitle", string.IsNullOrEmpty(lan.RoomName) ? "ĐẤU TRƯỜNG PHANTOM" : lan.RoomName.ToUpperInvariant(), 56, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperLeft);
 			PhantomUI.Place(hname.rectTransform, 0, 1, 330, -26, 900, 70);
 			string roomRules = lan.Mode == "ctf" ? "THẮNG " + lan.CaptureLimit + " LẦN CƯỚP CỜ"
-				: (lan.Mode == "infection" ? "1 KẺ NHIỄM SĂN NGƯỜI SỐNG" : "GIỚI HẠN HẠ GỤC " + lan.KillLimit);
+				: (lan.Mode == "infection" ? "1 KẺ NHIỄM SĂN NGƯỜI SỐNG"
+				: (lan.Mode == "gungame" ? ServerConfig.GunGameLadder.Length + " KHẨU  ·  HẠ ĐỊCH ĐỂ ĐỔI SÚNG" : "GIỚI HẠN HẠ GỤC " + lan.KillLimit));
 			var sub = PhantomUI.Label(content, "RoomSub", ModeTitle(lan.Mode) + "  ·  " + roomRules + "  ·  " + Mathf.RoundToInt(lan.TimeLimitSec / 60f) + " PHÚT  ·  " + (lan.LowEnd ? "MÁY YẾU " : "") + lan.SnapshotHz + " HZ  ·  " + lan.PlayerCount + "/" + lan.MaxPlayers + " NGƯỜI CHƠI", 21, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(sub.rectTransform, 0, 1, 334, -98, 1200, 28);
 
@@ -915,7 +920,8 @@ namespace ShootAR.Phantom
 			PhantomUI.Place(lt.rectTransform, 0, 1, 28, -22, 300, 28);
 			string curWeapon = self != null ? ProgressionStore.NormalizeEquipped(self.WeaponId) : ProgressionStore.NormalizeEquipped(PhantomSettings.LastWeapon);
 			WeaponSpec spec = WeaponCatalog.Get(curWeapon);
-			string allowedNote = lan.AllowedWeapons.Count == WeaponCatalog.All.Count ? "ĐÃ MỞ KHÓA CẢ 23 VŨ KHÍ" : "PHÒNG NÀY CHO PHÉP " + lan.AllowedWeapons.Count + " VŨ KHÍ";
+			string allowedNote = lan.Mode == "gungame" ? "SÚNG TIẾN TỰ ĐỔI SÚNG KHI HẠ ĐỊCH"
+				: (lan.AllowedWeapons.Count == WeaponCatalog.All.Count ? "ĐÃ MỞ KHÓA CẢ " + WeaponCatalog.All.Count + " VŨ KHÍ" : "PHÒNG NÀY CHO PHÉP " + lan.AllowedWeapons.Count + " VŨ KHÍ");
 			var lnote = PhantomUI.Label(loadCard, "Note", allowedNote + (playing ? "  ·  KHÓA TRANG BỊ KHI CÒN SỐNG" : ""), 19, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
 			PhantomUI.Place(lnote.rectTransform, 1, 1, -28, -22, 620, 26);
 
@@ -943,7 +949,7 @@ namespace ShootAR.Phantom
 			wscroll.Root.offsetMin = new Vector2(28, 0); wscroll.Root.offsetMax = new Vector2(-28, -228);
 			wscroll.Root.sizeDelta = new Vector2(-56, 448);
 			var allowed = lan.AllowedWeapons;
-			bool canChange = !playing && !ended;
+			bool canChange = !playing && !ended && lan.Mode != "gungame";
 			foreach (var id in allowed) {
 				WeaponSpec w = WeaponCatalog.Get(id);
 				if (w == null) continue;
@@ -1147,6 +1153,7 @@ namespace ShootAR.Phantom
 			if (mode == "tdm") return "ĐẤU ĐỘI";
 			if (mode == "infection") return "NHIỄM";
 			if (mode == "ctf") return "CƯỚP CỜ";
+			if (mode == "gungame") return "SÚNG TIẾN";
 			return "TỰ DO";
 		}
 

@@ -11,7 +11,15 @@ namespace ShootAR.Net
 		public string RoomName = "Phantom Arena";
 		public string HostName = "Host";
 		public string HostToken = "";
-		public string Mode = "ffa";          // ffa | tdm | infection | ctf
+		public string Mode = "ffa";          // ffa | tdm | infection | ctf | gungame
+		/// <summary>Gun Game ladder: every elimination promotes the shooter to the next weapon; last weapon kill wins.</summary>
+		public static readonly string[] GunGameLadder = {
+			"standard_pistol", "burst_pistol", "revolver", "suppressed_pistol", "heavy_pistol",
+			"compact_smg", "tactical_smg", "rapid_smg", "pump_shotgun", "double_barrel",
+			"auto_shotgun", "carbine_rifle", "assault_rifle", "burst_assault_rifle", "bullpup_rifle",
+			"battle_rifle", "dmr", "semi_sniper", "bolt_sniper", "light_machine_gun",
+			"heavy_minigun", "energy_blaster", "plasma_rifle"
+		};
 		public int KillLimit = 15;
 		public float TimeLimitSec = 300f;
 		public int MaxPlayers = 8;
@@ -30,7 +38,7 @@ namespace ShootAR.Net
 			if (string.IsNullOrEmpty(RoomName)) RoomName = "Phantom Arena";
 			if (RoomName.Length > 24) RoomName = RoomName.Substring(0, 24);
 			if (string.IsNullOrEmpty(HostName)) HostName = "Host";
-			Mode = (Mode == "tdm" || Mode == "infection" || Mode == "ctf") ? Mode : "ffa";
+			Mode = (Mode == "tdm" || Mode == "infection" || Mode == "ctf" || Mode == "gungame") ? Mode : "ffa";
 			KillLimit = Clamp(KillLimit, 1, 99);
 			TimeLimitSec = ClampF(TimeLimitSec, 30f, 1800f);
 			MaxPlayers = Clamp(MaxPlayers, 2, Hitboxes.SlotCount);
@@ -181,6 +189,8 @@ namespace ShootAR.Net
 		private readonly int[] flagCarrier = { -1, -1 };
 		private readonly int[] ctfScores = { 0, 0 };
 		private string infectionZeroId = "";
+		private readonly int[] gunGameLevel;
+		private int gungameWinnerSlot = -1;
 
 		private static readonly string[] InitialSupplyKinds = { "ammo", "shield", "medkit", "uav" };
 
@@ -216,6 +226,7 @@ namespace ShootAR.Net
 			this.onEvent = onEvent ?? delegate { };
 			this.rng = new NetRng(seed == 0 ? 0xC0FFEEu : seed);
 			slots = new ServerPlayer[this.config.MaxPlayers];
+			gunGameLevel = new int[Hitboxes.SlotCount];
 		}
 
 		public ServerConfig Config { get { return config; } }
@@ -441,6 +452,10 @@ namespace ShootAR.Net
 		private void OnWeaponChange(ConnState conn, NetMessage msg, double now) {
 			ServerPlayer p = PlayerOf(conn);
 			if (p == null) { SendError(conn.Id, "not_in_room", "Join a room first."); return; }
+			if (config.Mode == "gungame") {
+				SendError(conn.Id, "gun_game_locked", "Gun Game tự đổi súng sau mỗi lần hạ gục.");
+				return;
+			}
 			string weaponId = Json.GetString(msg.Payload, "weaponId", "");
 			if (!config.IsWeaponAllowed(weaponId)) {
 				SendError(conn.Id, "weapon_not_allowed", "Weapon is not allowed in this room.");
@@ -527,11 +542,15 @@ namespace ShootAR.Net
 				}
 			}
 
+			for (int i = 0; i < gunGameLevel.Length; i++) gunGameLevel[i] = 0;
+			gungameWinnerSlot = -1;
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer p = slots[i];
 				if (p == null) continue;
 				if (!config.IsWeaponAllowed(p.WeaponId)) p.WeaponId = config.DefaultAllowedWeapon();
+				if (config.Mode == "gungame") p.WeaponId = ServerConfig.GunGameLadder[0];
 				WeaponSpec w = WeaponCatalog.Get(p.WeaponId);
+				if (w == null) w = WeaponCatalog.Get(WeaponCatalog.DefaultId);
 				if (config.Mode == "infection") p.Team = (p.Slot == infectionSlot) ? 1 : 0;
 				else p.Team = p.Slot % 2;
 				p.Ready = false; p.Alive = true; p.Health = 100f; p.Armor = 50f;
@@ -567,10 +586,14 @@ namespace ShootAR.Net
 			winnerId = ""; winnerTeam = -1; endReason = "";
 			ResetFlags();
 			infectionZeroId = "";
+			gungameWinnerSlot = -1;
+			for (int i = 0; i < gunGameLevel.Length; i++) gunGameLevel[i] = 0;
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer p = slots[i];
 				if (p == null) continue;
+				if (config.Mode == "gungame") p.WeaponId = ServerConfig.GunGameLadder[0];
 				WeaponSpec w = WeaponCatalog.Get(p.WeaponId);
+				if (w == null) w = WeaponCatalog.Get(WeaponCatalog.DefaultId);
 				p.Ready = false; p.Alive = true; p.Health = 100f; p.Armor = 50f;
 				p.Kills = 0; p.Deaths = 0; p.Score = 0; p.Reloading = false; p.RespawnAt = 0;
 				float yaw; p.Pos = Hitboxes.SpawnPosition(p.Slot, out yaw); p.Yaw = yaw; p.Pitch = 0;
@@ -776,7 +799,8 @@ namespace ShootAR.Net
 					"hits", hitsSummary.Count, "killed", anyKill, "headshot", anyHeadshot));
 			}
 
-			if (ended || KillLimitReached()) EndMatch("kills", now);
+			if (config.Mode == "gungame" && gungameWinnerSlot >= 0) ended = true;
+			if (ended || KillLimitReached()) EndMatch(config.Mode == "gungame" ? "gungame" : "kills", now);
 		}
 
 		private float ApplyDamage(ServerPlayer victim, float raw, ServerPlayer shooter, HitboxKind kind,
@@ -805,6 +829,7 @@ namespace ShootAR.Net
 					converted = true;
 				}
 				if (config.Mode == "ctf") DropFlagOf(victim, now);
+				if (config.Mode == "gungame") AdvanceGunGame(shooter, now);
 				Broadcast(NetProtocol.PlayerEliminated, Json.Obj(
 					"victimId", victim.Id, "victimName", victim.Name,
 					"killerId", shooter.Id, "killerName", shooter.Name,
@@ -815,6 +840,28 @@ namespace ShootAR.Net
 					"victimId", victim.Id, "killerId", shooter.Id, "headshot", kind == HitboxKind.Head));
 			}
 			return raw;
+		}
+
+		private void AdvanceGunGame(ServerPlayer shooter, double now) {
+			int lvl = gunGameLevel[shooter.Slot] + 1;
+			if (lvl >= ServerConfig.GunGameLadder.Length) {
+				gunGameLevel[shooter.Slot] = lvl;
+				gungameWinnerSlot = shooter.Slot;
+				return;
+			}
+			gunGameLevel[shooter.Slot] = lvl;
+			WeaponSpec nw = WeaponCatalog.Get(ServerConfig.GunGameLadder[lvl]);
+			if (nw == null) return;
+			shooter.WeaponId = nw.Id;
+			shooter.Mag = nw.Magazine;
+			shooter.Reserve = nw.MaxReserve;
+			shooter.Reloading = false;
+			shooter.ReloadEndAt = 0;
+			if (shooter.Connected) {
+				SendToConn(shooter.ConnectionId, NetProtocol.WeaponChanged, shooter.Id, Json.Obj(
+					"weaponId", nw.Id, "mag", shooter.Mag, "reserve", shooter.Reserve, "gunGameLevel", lvl));
+				SendAmmo(shooter);
+			}
 		}
 
 		private void Revive(ServerPlayer p, double now) {
@@ -840,7 +887,7 @@ namespace ShootAR.Net
 		}
 
 		private bool KillLimitReached() {
-			if (config.Mode == "infection" || config.Mode == "ctf") return false;
+			if (config.Mode == "infection" || config.Mode == "ctf" || config.Mode == "gungame") return false;
 			if (config.Mode == "tdm") {
 				int[] teamKills = { 0, 0 };
 				for (int i = 0; i < slots.Length; i++) {
@@ -876,6 +923,11 @@ namespace ShootAR.Net
 				int survivors = 0, infected = 0;
 				foreach (var p in ordered) { if (p.Team == 0) survivors++; else infected++; }
 				winnerTeam = (survivors == 0 && infected > 0) ? 1 : 0;
+			}
+			else if (config.Mode == "gungame") {
+				ServerPlayer ggWin = (gungameWinnerSlot >= 0 && gungameWinnerSlot < slots.Length) ? slots[gungameWinnerSlot] : null;
+				if (ggWin == null && ordered.Count > 0) ggWin = ordered[0];
+				if (ggWin != null) { winnerId = ggWin.Id; winnerTeam = ggWin.Team; }
 			}
 			else {
 				foreach (var p in ordered) teamScores[p.Team & 1] += p.Kills;

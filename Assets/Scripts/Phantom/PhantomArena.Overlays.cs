@@ -155,6 +155,10 @@ namespace ShootAR.Phantom
 		// ==================================================================
 		private void OpenPicker() {
 			if (resultOpen) return;
+			if (lan != null && lan.Mode == "gungame") {
+				ShowToast("SÚNG TIẾN TỰ ĐỔI SÚNG SAU MỖI MẠNG HẠ");
+				return;
+			}
 			LanPlayer self = lan.Self;
 			if (self != null && lan.Phase == "playing" && self.Alive) {
 				ShowToast("CHỈ ĐƯỢC ĐỔI VŨ KHÍ KHI ĐANG CHỜ HỒI SINH");
@@ -299,7 +303,8 @@ namespace ShootAR.Phantom
 
 			int dur = Mathf.RoundToInt(Mathf.Max(0f, lan.MatchDuration));
 			string ruleTxt = lan.Mode == "ctf" ? "MỤC TIÊU " + lan.CaptureLimit + " LẦN CƯỚP CỜ"
-				: (lan.Mode == "infection" ? "KẺ NHIỄM HẠ HẾT NGƯỜI SỐNG" : "GIỚI HẠN HẠ GỤC " + lan.KillLimit);
+				: (lan.Mode == "infection" ? "KẺ NHIỄM HẠ HẾT NGƯỜI SỐNG"
+				: (lan.Mode == "gungame" ? "VƯỢT QUA " + ServerConfig.GunGameLadder.Length + " KHẨU SÚNG" : "GIỚI HẠN HẠ GỤC " + lan.KillLimit));
 			var durT = PhantomUI.Label(panelRt, "Dur", "THỜI LƯỢNG  " + (dur / 60).ToString("00") + ":" + (dur % 60).ToString("00") + "  ·  " + ruleTxt, 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(durT.rectTransform, 0f, 1f, 44f, -270f, 640f, 28f);
 
@@ -465,6 +470,7 @@ namespace ShootAR.Phantom
 			if (mode == "tdm") return "ĐẤU ĐỘI";
 			if (mode == "infection") return "NHIỄM";
 			if (mode == "ctf") return "CƯỚP CỜ";
+			if (mode == "gungame") return "SÚNG TIẾN";
 			return "TỰ DO";
 		}
 
@@ -473,6 +479,7 @@ namespace ShootAR.Phantom
 			if (reason == "kills" || reason == "kill_limit") return "ĐẠT GIỚI HẠN HẠ GỤC";
 			if (reason == "captures") return "ĐẠT SỐ LẦN CƯỚP CỜ";
 			if (reason == "infection") return "BẦY NHIỄM ĐÃ LAN HẾT";
+			if (reason == "gungame") return "HOÀN THÀNH CHUỖI SÚNG TIẾN";
 			if (reason == "players") return "KHÔNG ĐỦ NGƯỜI CHƠI";
 			if (string.IsNullOrEmpty(reason)) return "KẾT THÚC";
 			return (reason ?? "").ToUpperInvariant();

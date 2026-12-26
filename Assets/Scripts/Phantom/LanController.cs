@@ -197,7 +197,7 @@ namespace ShootAR.Phantom
 				HostName = PhantomSettings.PlayerName,
 				Mode = mode, MaxPlayers = maxPlayers, KillLimit = killLimit, TimeLimitSec = timeLimitSec,
 				LowEndMode = lowEnd, DedicatedHost = dedicated,
-				SnapshotHz = lowEnd ? 8 : 12, RespawnSec = 3f, FriendlyFire = mode == "ffa",
+				SnapshotHz = lowEnd ? 8 : 12, RespawnSec = 3f, FriendlyFire = mode == "ffa" || mode == "gungame",
 				RequireAllReady = true
 			};
 			cfg.Normalize();
