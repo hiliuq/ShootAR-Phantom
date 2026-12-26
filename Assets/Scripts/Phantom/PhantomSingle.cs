@@ -371,6 +371,8 @@ namespace ShootAR.Phantom
 
 		private void ShowResult(bool win) {
 			resultShowing = true; resultWasWin = win;
+			ProgressionStore.RecordMatchEnd(win, 0);
+			ProgressionStore.GrantBonus(win ? 35 : 10, win ? 20 : 5);
 			if (gs.Paused) { oldPausedState = true; gs.Paused = false; }
 			DimBackdrop("ResultBackdrop");
 			overlay.localScale = Vector3.one;

@@ -246,17 +246,14 @@ namespace ShootAR.Phantom
 		// ==================================================================
 		// End-of-match results
 		// ==================================================================
-		private void BuildResultOverlay() {
-			CloseAllOverlays();
-			resultOpen = true;
-
-			bool tdm = lan.Mode == "tdm" || lan.Mode == "ctf";
-			bool draw, win;
+		/// <summary>Mirrors the result overlay win/draw rules so progression is awarded to the right side.</summary>
+		private void ComputeMatchOutcome(out bool draw, out bool win) {
+			bool teamMode = lan.Mode == "tdm" || lan.Mode == "ctf";
 			if (lan.Mode == "infection") {
 				draw = false;
 				win = lan.WinnerTeam >= 0 && lan.Self != null && lan.WinnerTeam == lan.Self.Team;
 			}
-			else if (tdm) {
+			else if (teamMode) {
 				draw = lan.WinnerTeam < 0;
 				win = !draw && lan.Self != null && lan.WinnerTeam == lan.Self.Team;
 			}
@@ -264,6 +261,23 @@ namespace ShootAR.Phantom
 				draw = string.IsNullOrEmpty(lan.WinnerId);
 				win = !draw && lan.WinnerId == lan.SelfId;
 			}
+		}
+
+		private void RecordMatchResult() {
+			if (matchRecorded || lan == null) return;
+			matchRecorded = true;
+			bool draw, win;
+			ComputeMatchOutcome(out draw, out win);
+			ProgressionStore.RecordMatchEnd(win, lan.Self != null ? lan.Self.Kills : 0);
+		}
+
+		private void BuildResultOverlay() {
+			CloseAllOverlays();
+			resultOpen = true;
+
+			bool tdm = lan.Mode == "tdm" || lan.Mode == "ctf";
+			bool draw, win;
+			ComputeMatchOutcome(out draw, out win);
 			Color headCol = draw ? PhantomTheme.Yellow : (win ? PhantomTheme.Cyan : PhantomTheme.Danger);
 			string headline = draw ? "HÒA" : (win ? "CHIẾN THẮNG" : "THẤT BẠI");
 			string reason = EndReasonLabel(lan.EndReason);
@@ -390,6 +404,10 @@ namespace ShootAR.Phantom
 					sb.Append("HẠNG    #").Append(rank).Append(" / ").Append(all.Count);
 				}
 			}
+			sb.Append("\n<color=#8B8B92>──────────────────────────</color>\n");
+			sb.Append("<color=#EAC836>TIẾN TRÌNH</color>  CẤP ").Append(ProgressionStore.Level)
+				.Append("  ·  ").Append(ProgressionStore.Xp).Append(" XP  ·  ").Append(ProgressionStore.Coins).Append(" XU")
+				.Append("  ·  KỶ LỤC CHUỖI ").Append(ProgressionStore.BestKillstreak);
 			return sb.ToString();
 		}
 

@@ -102,6 +102,7 @@ namespace ShootAR.Phantom
 		private float wallHitSoundAt;
 		private float lastEnemyRevealAt = -10f;
 		private float fireFlashAt = -10f;
+		private bool matchRecorded;
 
 		// ---- Host-only hitbox debug ----
 		private bool debugHitboxes;
@@ -161,6 +162,10 @@ namespace ShootAR.Phantom
 			gadgets = gameObject.AddComponent<GadgetSystem>();
 			soloDir = gameObject.AddComponent<SoloDirector>();
 			curWeapon = lan.Self != null ? lan.Self.WeaponId : (PhantomSettings.LastWeapon ?? WeaponCatalog.DefaultId);
+			if (!ProgressionStore.IsWeaponUnlocked(curWeapon)) {
+				curWeapon = ProgressionStore.NormalizeEquipped(curWeapon);
+				PhantomSettings.LastWeapon = curWeapon;
+			}
 			EquipViewModel(curWeapon);
 			wasAlive = IsAlive;
 			if (IsAlive && lan.Self != null) SyncFromServerSpawn(lan.Self.Pos, lan.Self.Yaw);
@@ -1069,6 +1074,7 @@ namespace ShootAR.Phantom
 				reloading = false;
 				nextFireAt = 0f;
 				wasAlive = true;
+				matchRecorded = false;
 				BreakKillstreak();
 				if (lan.Self != null) SyncFromServerSpawn(lan.Self.Pos, lan.Self.Yaw);
 				ShowBanner("BẮT ĐẦU TRẬN ĐẤU", lan.Mode == "infection" ? "SINH TỒN TRƯỚC DỊCH BỆNH" : (lan.Mode == "ctf" ? "CƯỚP CỜ VỀ CĂN CỨ" : "HẠ GỤC ĐỐI THỦ"));
@@ -1143,7 +1149,14 @@ namespace ShootAR.Phantom
 				string wid = Json.GetString(p, "weaponId", "");
 				bool ownKill = killerId == lan.SelfId;
 				PushFeed(killerName, victimName, head, ownKill);
-				if (ownKill && victimId != lan.SelfId) OnOwnKill(head);
+				if (ownKill && victimId != lan.SelfId) {
+					OnOwnKill(head);
+					PhantomAudio.PlayAux("kill_confirm", 0.9f, 1f);
+					ProgressionStore.RecordKill(wid, head);
+					WeaponSpec kw = WeaponCatalog.Get(wid);
+					ShowToast("+" + (head ? 35 : 25) + " XP  ·  +" + (head ? 15 : 10) + " XU"
+						+ (kw != null ? "  ·  TINH THÔNG " + ProgressionStore.MasteryTitle(wid) + " (" + ProgressionStore.MasteryKills(wid) + " HẠ)" : ""));
+				}
 				if (victimId == lan.SelfId) BreakKillstreak();
 				LanPlayer vp = lan != null ? lan.GetPlayer(victimId) : null;
 				Vector3 vpos = vp != null ? vp.Pos : (lan != null && lan.Self != null ? lan.Self.Pos : Vector3.zero);
@@ -1173,6 +1186,7 @@ namespace ShootAR.Phantom
 				}
 			}
 			else if (type == NetProtocol.MatchEnd) {
+				RecordMatchResult();
 				BuildResultOverlay();
 			}
 			else if (type == NetProtocol.ServerShutdown) {

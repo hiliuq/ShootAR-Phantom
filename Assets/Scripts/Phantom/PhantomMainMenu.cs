@@ -635,7 +635,7 @@ namespace ShootAR.Phantom
 			PhantomSettings.Save();
 			// Dedicated host does not use the local viewmodel/arena, but still holds a loopback player slot.
 			var cfg = lan.BuildHostConfig(hostRoomName, hostMode, hostMaxPlayers, hostKillLimit, hostTimeLimit, hostLowEnd, hostDedicated);
-			if (!lan.StartHostSession(cfg, PhantomSettings.PlayerName, PhantomSettings.LastWeapon, out err, heightM)) {
+			if (!lan.StartHostSession(cfg, PhantomSettings.PlayerName, ProgressionStore.NormalizeEquipped(PhantomSettings.LastWeapon), out err, heightM)) {
 				notice = "Không mở được phòng: " + (err ?? "cổng bận / không có mạng");
 				noticeAt = Time.unscaledTime;
 				Switch("lan");
@@ -804,7 +804,7 @@ namespace ShootAR.Phantom
 			PhantomSettings.Save();
 			string token = PlayerPrefs.GetString("phantom.token." + code, "");
 			string err;
-			if (!lan.JoinSession(addr, pendingJoinPort, code, PhantomSettings.PlayerName, PhantomSettings.LastWeapon, token, out err, heightM)) {
+			if (!lan.JoinSession(addr, pendingJoinPort, code, PhantomSettings.PlayerName, ProgressionStore.NormalizeEquipped(PhantomSettings.LastWeapon), token, out err, heightM)) {
 				notice = "Không kết nối được: " + (err ?? "lỗi không xác định");
 				noticeAt = Time.unscaledTime;
 				lanSub = "join";
@@ -913,7 +913,7 @@ namespace ShootAR.Phantom
 			PhantomUI.Place(loadCard, 1, 1, -48, -158, 1140, 840);
 			var lt = PhantomUI.Label(loadCard, "H", "TRANG BỊ", 24, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(lt.rectTransform, 0, 1, 28, -22, 300, 28);
-			string curWeapon = self != null ? self.WeaponId : PhantomSettings.LastWeapon;
+			string curWeapon = self != null ? ProgressionStore.NormalizeEquipped(self.WeaponId) : ProgressionStore.NormalizeEquipped(PhantomSettings.LastWeapon);
 			WeaponSpec spec = WeaponCatalog.Get(curWeapon);
 			string allowedNote = lan.AllowedWeapons.Count == WeaponCatalog.All.Count ? "ĐÃ MỞ KHÓA CẢ 23 VŨ KHÍ" : "PHÒNG NÀY CHO PHÉP " + lan.AllowedWeapons.Count + " VŨ KHÍ";
 			var lnote = PhantomUI.Label(loadCard, "Note", allowedNote + (playing ? "  ·  KHÓA TRANG BỊ KHI CÒN SỐNG" : ""), 19, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
