@@ -20,7 +20,7 @@ namespace ShootAR.Phantom
 		private Image[] crossLines = new Image[4];
 		private RectTransform crossRoot, hitRoot, reloadBar, deathPanel;
 		private CanvasGroup hitGroup;
-		private Text hpText, armorText, statsText, timerText, modeText, modeText2, scoreText, kdText, pingText;
+		private Text hpText, armorText, statsText, timerText, modeText, modeText2, scoreText, kdText, pingText, streakText;
 		private Text feedText, boardText, banner, bannerSub, toast, deathText, weaponName, weaponTrait, ammoText, reloadLabel;
 		private string lastCardWeapon = "";
 		private string lastLoadoutState = "";
@@ -37,6 +37,8 @@ namespace ShootAR.Phantom
 		private bool pauseOpen, pickerOpen, resultOpen;
 		private bool movingNow;
 		private string deathKillerText = "";
+		private int killstreak, multiKillCount, lastStreakReward;
+		private float lastKillAt = -10f;
 		private float hitAt = -10f;
 		private Color hitColor = Color.white;
 		private float dmgAt = -10f;
@@ -126,6 +128,8 @@ namespace ShootAR.Phantom
 			PhantomUI.Stretch(boardText.rectTransform, 12f, 10f, 8f, 8f);
 			pingText = PhantomUI.Label(hud, "Ping", "", 16, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(pingText.rectTransform, 0f, 1f, 24f, -382f, 380f, 22f);
+			streakText = PhantomUI.Label(hud, "Killstreak", "", 22, PhantomTheme.Yellow, PhantomTheme.Title, TextAnchor.MiddleCenter);
+			PhantomUI.Place(streakText.rectTransform, 0.5f, 1f, 0f, -122f, 640f, 32f);
 
 			// ---- Screen flash (muzzle) ----
 			fireFlash = PhantomUI.StretchImg(hud, "FireFlash", PhantomTheme.Solid, new Color(1f, 0.85f, 0.55f, 0f));
@@ -767,6 +771,45 @@ namespace ShootAR.Phantom
 		}
 
 		private void FlashDamage() { dmgAt = Time.unscaledTime; }
+
+		/// <summary>Local killstreak + multi-kill medals + milestone bonuses (called from PLAYER_ELIMINATED).</summary>
+		private void OnOwnKill(bool headshot) {
+			float now = Time.unscaledTime;
+			if (now - lastKillAt <= 4f) multiKillCount++; else multiKillCount = 1;
+			lastKillAt = now;
+			killstreak++;
+			if (killstreak > lastStreakReward) lastStreakReward = 0;
+			ProgressionStore.RecordKillstreak(killstreak);
+			string medal = "";
+			if (multiKillCount == 2) medal += "  ·  DOUBLE KILL";
+			else if (multiKillCount == 3) medal += "  ·  TRIPLE KILL";
+			else if (multiKillCount >= 4) medal += "  ·  MULTI KILL ×" + multiKillCount;
+			if (headshot) medal += "  ·  BẮN ĐẦU";
+			int bonusXp = 0, bonusCoins = 0;
+			string milestone = "";
+			if (killstreak == 3 && lastStreakReward < 3) { bonusXp = 15; bonusCoins = 15; milestone = "CHUỖI 3 HẠ · TIẾP TẾ"; lastStreakReward = 3; }
+			else if (killstreak == 5 && lastStreakReward < 5) { bonusXp = 30; bonusCoins = 30; milestone = "CHUỖI 5 HẠ · SĂN MỒI"; lastStreakReward = 5; }
+			else if (killstreak == 8 && lastStreakReward < 8) { bonusXp = 50; bonusCoins = 50; milestone = "CHUỖI 8 HẠ · HỦY DIỆT"; lastStreakReward = 8; }
+			else if (killstreak == 12 && lastStreakReward < 12) { bonusXp = 80; bonusCoins = 80; milestone = "CHUỖI 12 HẠ · BẤT KHẢ CHẠM"; lastStreakReward = 12; }
+			else if (killstreak == 16 && lastStreakReward < 16) { bonusXp = 120; bonusCoins = 120; milestone = "CHUỖI 16 HẠ · PHANTOM TỐI THƯỢNG"; lastStreakReward = 16; }
+			if (bonusXp > 0 || bonusCoins > 0) {
+				ProgressionStore.GrantBonus(bonusXp, bonusCoins);
+				ShowBanner(milestone, "+" + bonusXp + " XP  ·  +" + bonusCoins + " XU");
+				PhantomAudio.PlayAux("kill_confirm", 0.9f, 1.15f);
+			}
+			else if (medal.Length > 0) {
+				ShowToast(medal.TrimStart(' ', '·', ' '));
+			}
+			if (streakText != null) {
+				streakText.text = killstreak >= 2 ? ("CHUỖI HẠ ×" + killstreak + "   ·   KỶ LỤC " + Mathf.Max(ProgressionStore.BestKillstreak, killstreak) + medal) : "";
+				streakText.color = killstreak >= 8 ? PhantomTheme.Danger : (killstreak >= 5 ? PhantomTheme.Cyan : PhantomTheme.Yellow);
+			}
+		}
+
+		private void BreakKillstreak() {
+			killstreak = 0; multiKillCount = 0; lastStreakReward = 0; lastKillAt = -10f;
+			if (streakText != null) streakText.text = "";
+		}
 
 		private void PushFeed(string killer, string victim, bool headshot, bool selfKill) {
 			string line = killer + "  ⟶  " + victim + (headshot ? "  [ĐẦU]" : "");

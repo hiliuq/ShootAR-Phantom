@@ -68,6 +68,153 @@ namespace ShootAR.Phantom
 			PlayerPrefs.Save();
 		}
 
+		// ==================================================================
+		// Loadout & weapon unlocks
+		// ==================================================================
+		private const string UnlockedKey = Prefix + "w.";
+		private const string LoadoutKey = Prefix + "loadout";
+		private const string LastLoadoutKey = Prefix + "loadout.last";
+
+		/// <summary>True when the weapon can be equipped right now (free, bought, or account level reached).</summary>
+		public static bool IsWeaponUnlocked(string weaponId) {
+			var spec = Net.WeaponCatalog.Get(weaponId);
+			if (spec == null) return false;
+			if (Net.WeaponCatalog.IsFree(spec)) return true;
+			if (PlayerPrefs.GetInt(UnlockedKey + weaponId, 0) == 1) return true;
+			// Reaching the required level unlocks the weapon automatically (no coin purchase needed).
+			return Level >= spec.UnlockLevel;
+		}
+
+		public static bool IsWeaponBought(string weaponId) {
+			return PlayerPrefs.GetInt(UnlockedKey + weaponId, 0) == 1;
+		}
+
+		/// <summary>Unlock with coins (allowed once the level requirement is met, or as an early buy).</summary>
+		public static bool TryUnlockWeapon(string weaponId, out string message) {
+			message = "";
+			var spec = Net.WeaponCatalog.Get(weaponId);
+			if (spec == null) { message = "Không tìm thấy vũ khí."; return false; }
+			if (IsWeaponUnlocked(weaponId)) { message = "Đã mở khóa."; return true; }
+			int cost = spec.UnlockCost;
+			if (cost <= 0) { message = "Cần đạt cấp " + spec.UnlockLevel + "."; return false; }
+			if (!SpendCoins(cost)) { message = "Không đủ xu (" + Coins + "/" + cost + ")."; return false; }
+			PlayerPrefs.SetInt(UnlockedKey + weaponId, 1);
+			PlayerPrefs.Save();
+			message = "Đã mở khóa " + spec.Name + "!";
+			return true;
+		}
+
+		public static int MasteryKills(string weaponId) { return WeaponMasteryKills(weaponId); }
+
+		/// <summary>Mastery rank 0..5 (Bạc → Kim cương) from lifetime kills with one weapon.</summary>
+		public static int MasteryRank(string weaponId) {
+			int k = WeaponMasteryKills(weaponId);
+			if (k >= 500) return 5;
+			if (k >= 250) return 4;
+			if (k >= 120) return 3;
+			if (k >= 50) return 2;
+			if (k >= 15) return 1;
+			return 0;
+		}
+
+		public static int KillsForMasteryRank(int rank) {
+			switch (rank) {
+				case 1: return 15;
+				case 2: return 50;
+				case 3: return 120;
+				case 4: return 250;
+				case 5: return 500;
+				default: return 0;
+			}
+		}
+
+		public static string MasteryTitle(string weaponId) {
+			switch (MasteryRank(weaponId)) {
+				case 5: return "KIM CƯƠNG";
+				case 4: return "BẠCH KIM";
+				case 3: return "VÀNG";
+				case 2: return "BẠC";
+				case 1: return "ĐỒNG";
+				default: return "CHƯA XẾP HẠNG";
+			}
+		}
+
+		/// <summary>0..1 progress towards the next mastery rank (1 at max rank).</summary>
+		public static float MasteryProgress(string weaponId) {
+			int r = MasteryRank(weaponId);
+			if (r >= 5) return 1f;
+			int cur = KillsForMasteryRank(r);
+			int next = KillsForMasteryRank(r + 1);
+			if (next <= cur) return 1f;
+			return Mathf.Clamp01((WeaponMasteryKills(weaponId) - cur) / (float)(next - cur));
+		}
+
+		// ---- 3-slot loadout (primary / secondary / wildcard) persisted per device ----
+		public static string GetLoadoutSlot(int slot) {
+			string raw = PlayerPrefs.GetString(LoadoutKey, "");
+			string[] parts = raw.Split('|');
+			if (slot >= 0 && slot < parts.Length && !string.IsNullOrEmpty(parts[slot])) return parts[slot];
+			return slot == 0 ? NormalizeEquipped(PhantomSettings.LastWeapon) : "";
+		}
+
+		public static void SetLoadoutSlot(int slot, string weaponId) {
+			if (slot < 0 || slot > 2) return;
+			string[] parts = new string[3];
+			for (int i = 0; i < 3; i++) parts[i] = GetLoadoutSlot(i);
+			parts[slot] = NormalizeEquipped(weaponId);
+			PlayerPrefs.SetString(LoadoutKey, string.Join("|", parts));
+			PlayerPrefs.SetString(LastLoadoutKey, parts[0]);
+			PlayerPrefs.Save();
+		}
+
+		/// <summary>Falls back to the standard pistol if the requested weapon is unknown or still locked.</summary>
+		public static string NormalizeEquipped(string weaponId) {
+			if (IsWeaponUnlocked(weaponId)) return weaponId;
+			return Net.WeaponCatalog.DefaultId;
+		}
+
+		public static void SetEquipped(string weaponId) {
+			string id = NormalizeEquipped(weaponId);
+			PhantomSettings.LastWeapon = id;
+			PlayerPrefs.SetString(LastLoadoutKey, id);
+			string[] parts = new string[3];
+			for (int i = 0; i < 3; i++) parts[i] = GetLoadoutSlot(i);
+			parts[0] = id;
+			PlayerPrefs.SetString(LoadoutKey, string.Join("|", parts));
+			PlayerPrefs.Save();
+		}
+
+		public static void ResetProgress() {
+			foreach (var w in Net.WeaponCatalog.All) PlayerPrefs.DeleteKey(UnlockedKey + w.Id);
+			PlayerPrefs.DeleteKey(Prefix + "xp");
+			PlayerPrefs.DeleteKey(Prefix + "coins");
+			PlayerPrefs.DeleteKey(Prefix + "kills");
+			PlayerPrefs.DeleteKey(Prefix + "matches");
+			PlayerPrefs.DeleteKey(Prefix + "wins");
+			PlayerPrefs.DeleteKey(LoadoutKey);
+			PlayerPrefs.DeleteKey(LastLoadoutKey);
+			foreach (var w in Net.WeaponCatalog.All) PlayerPrefs.DeleteKey(Prefix + "wm." + w.Id);
+			PhantomSettings.LastWeapon = Net.WeaponCatalog.DefaultId;
+			PlayerPrefs.Save();
+		}
+
+		/// <summary>Bonus XP/coins from killstreak milestones (does not count as another kill).</summary>
+		public static void GrantBonus(int xp, int coins) {
+			if (xp > 0) PlayerPrefs.SetInt(Prefix + "xp", Xp + xp);
+			if (coins > 0) PlayerPrefs.SetInt(Prefix + "coins", Coins + coins);
+			PlayerPrefs.Save();
+		}
+
+		public static int BestKillstreak {
+			get { return PlayerPrefs.GetInt(Prefix + "beststreak", 0); }
+		}
+
+		public static void RecordKillstreak(int streak) {
+			if (streak <= BestKillstreak) return;
+			PlayerPrefs.SetInt(Prefix + "beststreak", streak);
+			PlayerPrefs.Save();
+		}
+
 		public static bool SpendCoins(int amount) {
 			if (amount <= 0) return true;
 			if (Coins < amount) return false;

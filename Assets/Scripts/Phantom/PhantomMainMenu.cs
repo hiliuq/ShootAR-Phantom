@@ -408,6 +408,8 @@ namespace ShootAR.Phantom
 			PhantomUI.Place(badge, 0, 1, 34, -32, 196, 42);
 			var badgeT = PhantomUI.Label(badge, "T", "TỔNG QUAN PHANTOM", 19, PhantomTheme.AccentSoft, PhantomTheme.Mono, TextAnchor.MiddleCenter);
 			PhantomUI.Stretch(badgeT.rectTransform, 4, 4, 0, 0);
+			var progLbl = PhantomUI.Label(card, "Prog", "CẤP " + ProgressionStore.Level + "  ·  " + ProgressionStore.Coins + " XU  ·  " + ProgressionStore.Xp + " XP", 19, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleRight);
+			PhantomUI.Place(progLbl.rectTransform, 1, 1, -28, -32, 460, 42);
 			var title = PhantomUI.Label(card, "H", "GIAO THỨC MA\nTỔNG QUAN", 46, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.UpperLeft, true);
 			PhantomUI.Place(title.rectTransform, 0, 1, 34, -92, 560, 120);
 			var body = PhantomUI.Label(card, "Body",
@@ -913,7 +915,7 @@ namespace ShootAR.Phantom
 			PhantomUI.Place(lt.rectTransform, 0, 1, 28, -22, 300, 28);
 			string curWeapon = self != null ? self.WeaponId : PhantomSettings.LastWeapon;
 			WeaponSpec spec = WeaponCatalog.Get(curWeapon);
-			string allowedNote = lan.AllowedWeapons.Count == WeaponCatalog.All.Count ? "ĐÃ MỞ KHÓA CẢ 21 VŨ KHÍ" : "PHÒNG NÀY CHO PHÉP " + lan.AllowedWeapons.Count + " VŨ KHÍ";
+			string allowedNote = lan.AllowedWeapons.Count == WeaponCatalog.All.Count ? "ĐÃ MỞ KHÓA CẢ 23 VŨ KHÍ" : "PHÒNG NÀY CHO PHÉP " + lan.AllowedWeapons.Count + " VŨ KHÍ";
 			var lnote = PhantomUI.Label(loadCard, "Note", allowedNote + (playing ? "  ·  KHÓA TRANG BỊ KHI CÒN SỐNG" : ""), 19, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperRight);
 			PhantomUI.Place(lnote.rectTransform, 1, 1, -28, -22, 620, 26);
 
@@ -946,12 +948,13 @@ namespace ShootAR.Phantom
 				WeaponSpec w = WeaponCatalog.Get(id);
 				if (w == null) continue;
 				bool isSel = id == curWeapon;
-				var row = PhantomUI.Panel(wscroll.Content, "W_" + id, isSel ? PhantomTheme.Hex("22171A") : PhantomTheme.Hex("101014"), isSel ? PhantomTheme.Accent : PhantomTheme.SurfaceLine, true, 2f);
+				bool unlocked = ProgressionStore.IsWeaponUnlocked(id);
+				var row = PhantomUI.Panel(wscroll.Content, "W_" + id, isSel ? PhantomTheme.Hex("22171A") : PhantomTheme.Hex("101014"), isSel ? PhantomTheme.Accent : (unlocked ? PhantomTheme.SurfaceLine : PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.3f)), true, 2f);
 				PhantomUI.Layout(row.gameObject, 78, 78);
-				var ic = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(id), Color.white);
+				var ic = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(id), unlocked ? Color.white : new Color(1f, 1f, 1f, 0.28f));
 				PhantomUI.Place(ic.rectTransform, 0, 0.5f, 14, 0, 62, 62);
 				ic.preserveAspect = true;
-				var wn = PhantomUI.Label(row, "N", w.Name, 25, isSel ? PhantomTheme.Text : PhantomTheme.Text, PhantomTheme.Bold, TextAnchor.LowerLeft);
+				var wn = PhantomUI.Label(row, "N", w.Name, 25, unlocked ? PhantomTheme.Text : PhantomTheme.Faint, PhantomTheme.Bold, TextAnchor.LowerLeft);
 				PhantomUI.Place(wn.rectTransform, 0, 0.5f, 92, 11, 300, 32);
 				var wd = PhantomUI.Label(row, "D", PhantomUI.CategoryLabel(w.Category) + "  ·  " + PhantomUI.FireModeLabel(w), 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 				PhantomUI.Place(wd.rectTransform, 0, 0.5f, 92, -15, 320, 24);
@@ -961,13 +964,25 @@ namespace ShootAR.Phantom
 					var eq = PhantomUI.Label(row, "Eq", "ĐANG DÙNG", 18, PhantomTheme.AccentSoft, PhantomTheme.Mono, TextAnchor.MiddleCenter);
 					PhantomUI.Place(eq.rectTransform, 1, 0.5f, -20, 0, 110, 26);
 				}
+				else if (!unlocked) {
+					var lk = PhantomUI.Label(row, "Lk", "CẤP " + w.UnlockLevel, 16, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleRight);
+					PhantomUI.Place(lk.rectTransform, 1, 0.5f, -238, 0, 110, 26);
+					var unlock = PhantomUI.Button(row, "Unlock", "MỞ KHÓA · " + w.UnlockCost + " XU", ButtonKind.Danger, delegate {
+						string msg;
+						bool ok = ProgressionStore.TryUnlockWeapon(w.Id, out msg);
+						notice = msg; noticeAt = Time.unscaledTime;
+						PhantomAudio.PlayAux(ok ? "ui_click" : "empty_click", 0.8f);
+						RefreshLobbyForce();
+					}, 17);
+					PhantomUI.Place((RectTransform)unlock.transform, 1, 0.5f, -20, 0, 210, 52);
+					PhantomUI.SetButtonEnabled(unlock, w.UnlockCost > 0 && ProgressionStore.Coins >= w.UnlockCost);
+				}
 				else {
 					string capturedId = id;
 					var pick = PhantomUI.Button(row, "Pick", "CHỌN", canChange ? ButtonKind.Secondary : ButtonKind.Ghost, delegate {
 						if (!canChange) return;
 						lan.ChangeWeapon(capturedId);
-						PhantomSettings.LastWeapon = capturedId;
-						PhantomSettings.Save();
+						ProgressionStore.SetEquipped(capturedId);
 						PhantomAudio.PlayAux("weapon_switch", 0.8f);
 					}, 20);
 					PhantomUI.Place((RectTransform)pick.transform, 1, 0.5f, -20, 0, 108, 52);
@@ -1164,41 +1179,87 @@ namespace ShootAR.Phantom
 		// ==================================================================
 		private void BuildCodex() {
 			BackButton("home");
-			Header("KHO VŨ KHÍ", WeaponCatalog.All.Count + " VŨ KHÍ  ·  BẢNG CHỈ SỐ CHÍNH THỨC  ·  CÂN BẰNG DÙNG CHUNG VỚI MÁY CHỦ LAN");
+			int unlockedCount = 0;
+			foreach (var w in WeaponCatalog.All) if (ProgressionStore.IsWeaponUnlocked(w.Id)) unlockedCount++;
+			Header("KHO VŨ KHÍ & PHAO SÚNG", "CẤP " + ProgressionStore.Level + "  ·  " + ProgressionStore.Coins + " XU  ·  ĐÃ MỞ KHÓA " + unlockedCount + "/" + WeaponCatalog.All.Count + "  ·  HẠ ĐỊCH ĐỂ TĂNG CẤP VÀ TINH THÔNG");
+			// Level progress strip
+			var strip = PhantomUI.Panel(content, "LevelStrip", PhantomTheme.Hex("0F0F13"), PhantomTheme.SurfaceLine, true, 2f);
+			PhantomUI.Place(strip, 0, 1, 60, -166, 1800, 58);
+			var lt = PhantomUI.Label(strip, "Lvl", "CẤP " + ProgressionStore.Level + "   ·   " + ProgressionStore.Xp + " XP", 21, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleLeft);
+			PhantomUI.Place(lt.rectTransform, 0, 0.5f, 20, 0, 380, 30);
+			Image xpImg;
+			var xpBar = PhantomUI.Bar(strip, "XpBar", PhantomTheme.AccentSoft, out xpImg);
+			PhantomUI.Place(xpBar, 0, 0.5f, 420, 0, 560, 18);
+			PhantomUI.SetBar(xpImg, ProgressionStore.LevelProgress01);
+			var ct = PhantomUI.Label(strip, "Coins", "XU: " + ProgressionStore.Coins + "   ·   TỔNG HẠ: " + ProgressionStore.TotalKills + "   ·   THẮNG: " + ProgressionStore.Wins, 20, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleRight);
+			PhantomUI.Place(ct.rectTransform, 1, 0.5f, -20, 0, 900, 30);
+
 			var scroll = PhantomUI.MakeScroll(content, "CodexList", 8f);
-			PhantomUI.Place(scroll.Root, 0, 1, 60, -178, 1800, 820);
+			PhantomUI.Place(scroll.Root, 0, 1, 60, -238, 1800, 760);
 			scroll.Root.anchorMin = new Vector2(0, 1); scroll.Root.anchorMax = new Vector2(1, 1);
-			scroll.Root.offsetMin = new Vector2(60, 0); scroll.Root.offsetMax = new Vector2(-60, -178);
+			scroll.Root.offsetMin = new Vector2(60, 0); scroll.Root.offsetMax = new Vector2(-60, -238);
 			// Header row
 			var hdr = PhantomUI.Rect(scroll.Content, "HeaderRow");
-			PhantomUI.Layout(hdr.gameObject, 40, 40);
-			Headers(hdr, new[] { "VŨ KHÍ", "LOẠI", "SÁT THƯƠNG", "CHẾ ĐỘ", "PHÁT/PHÚT", "BĂNG ĐẠN", "DỰ TRỮ", "NẠP ĐẠN", "TẦM XA", "ĐỘ TỎA", "ĐẶC TÍNH" }, new[] { 86f, 300f, 430f, 540f, 660f, 760f, 840f, 930f, 1030f, 1120f, 1230f });
+			PhantomUI.Layout(hdr.gameObject, 36, 36);
+			Headers(hdr, new[] { "VŨ KHÍ", "LOẠI", "SÁT THƯƠNG", "CHẾ ĐỘ", "PHÁT/PHÚT", "BĂNG/DỰ TRỮ", "TINH THÔNG", "TRẠNG THÁI" }, new[] { 86f, 330f, 470f, 610f, 740f, 860f, 1030f, 1300f });
 			int idx = 0;
 			foreach (var w in WeaponCatalog.All) {
-				var row = PhantomUI.Panel(scroll.Content, "Row_" + w.Id, idx % 2 == 0 ? PhantomTheme.Hex("0F0F13") : PhantomTheme.Hex("121217"), PhantomTheme.SurfaceLine, true, 2f);
-				PhantomUI.Layout(row.gameObject, 78, 78);
-				var ic = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(w.Id), Color.white);
-				PhantomUI.Place(ic.rectTransform, 0, 0.5f, 12, 0, 62, 62);
+				WeaponSpec ww = w;
+				bool unlocked = ProgressionStore.IsWeaponUnlocked(ww.Id);
+				bool equipped = PhantomSettings.LastWeapon == ww.Id;
+				var row = PhantomUI.Panel(scroll.Content, "Row_" + ww.Id, equipped ? PhantomTheme.Hex("1B2026") : (idx % 2 == 0 ? PhantomTheme.Hex("0F0F13") : PhantomTheme.Hex("121217")), equipped ? PhantomTheme.Cyan : PhantomTheme.SurfaceLine, true, 2f);
+				PhantomUI.Layout(row.gameObject, 82, 82);
+				var ic = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(ww.Id), unlocked ? Color.white : new Color(1f, 1f, 1f, 0.28f));
+				PhantomUI.Place(ic.rectTransform, 0, 0.5f, 12, 0, 64, 64);
 				ic.preserveAspect = true;
-				var nm = PhantomUI.Label(row, "Name", w.Name, 24, PhantomTheme.Text, PhantomTheme.Bold, TextAnchor.MiddleLeft);
-				PhantomUI.Place(nm.rectTransform, 0, 0.5f, 86, 10, 220, 30);
-				var idt = PhantomUI.Label(row, "Id", w.Id, 16, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.UpperLeft);
-				PhantomUI.Place(idt.rectTransform, 0, 0.5f, 86, -18, 220, 22);
-				Cell(row, 300, PhantomUI.CategoryLabel(w.Category), PhantomTheme.Dim, 20);
-				Cell(row, 430, Mathf.RoundToInt(w.Damage) + (w.Pellets > 1 ? "×" + w.Pellets : ""), PhantomTheme.Text, 24);
-				Cell(row, 540, PhantomUI.FireModeLabel(w), w.IsBurst ? PhantomTheme.Yellow : (w.IsAutomatic ? PhantomTheme.Cyan : PhantomTheme.Dim), 21);
-				Cell(row, 660, Mathf.RoundToInt(w.FireRate * 60f).ToString(), PhantomTheme.Text, 22);
-				Cell(row, 760, w.Magazine.ToString(), PhantomTheme.Text, 22);
-				Cell(row, 840, w.MaxReserve.ToString(), PhantomTheme.Dim, 22);
-				Cell(row, 930, w.ReloadTime.ToString("0.0") + "s", PhantomTheme.Dim, 22);
-				Cell(row, 1030, Mathf.RoundToInt(w.EffectiveRange) + "m", PhantomTheme.Dim, 22);
-				Cell(row, 1120, w.SpreadDeg.ToString("0.0") + "°", PhantomTheme.Dim, 22);
-				string trait = w.IsBurst ? "Loạt " + w.BurstCount + " viên" : (w.Pellets > 1 ? w.Pellets + " viên đạn" : (w.Scoped ? "Có ống ngắm" : (w.MuzzleStyle == "suppressed" ? "Giảm thanh" : (w.MuzzleStyle == "energy" ? "Năng lượng" : "Tiêu chuẩn"))));
-				Cell(row, 1230, trait, PhantomTheme.AccentSoft, 20);
+				var nm = PhantomUI.Label(row, "Name", ww.Name, 23, unlocked ? PhantomTheme.Text : PhantomTheme.Faint, PhantomTheme.Bold, TextAnchor.MiddleLeft);
+				PhantomUI.Place(nm.rectTransform, 0, 0.5f, 86, 11, 230, 28);
+				var idt = PhantomUI.Label(row, "Id", ww.Id, 14, PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+				PhantomUI.Place(idt.rectTransform, 0, 0.5f, 86, -15, 230, 20);
+				Cell(row, 330, PhantomUI.CategoryLabel(ww.Category), PhantomTheme.Dim, 19);
+				Cell(row, 470, Mathf.RoundToInt(ww.Damage) + (ww.Pellets > 1 ? "×" + ww.Pellets : ""), PhantomTheme.Text, 22);
+				Cell(row, 610, PhantomUI.FireModeLabel(ww), ww.IsBurst ? PhantomTheme.Yellow : (ww.IsAutomatic ? PhantomTheme.Cyan : PhantomTheme.Dim), 20);
+				Cell(row, 740, Mathf.RoundToInt(ww.FireRate * 60f).ToString(), PhantomTheme.Text, 21);
+				Cell(row, 860, ww.Magazine + " / " + ww.MaxReserve, PhantomTheme.Dim, 20);
+				int mk = ProgressionStore.WeaponMasteryKills(ww.Id);
+				int mr = ProgressionStore.MasteryRank(ww.Id);
+				var mt = PhantomUI.Label(row, "Mastery", ProgressionStore.MasteryTitle(ww.Id), 17, mr > 0 ? PhantomTheme.Yellow : PhantomTheme.Faint, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+				PhantomUI.Place(mt.rectTransform, 0, 0.5f, 1030, 10, 260, 24);
+				Image mbImg;
+				var mb = PhantomUI.Bar(row, "MasteryBar", mr > 0 ? PhantomTheme.Yellow : PhantomTheme.Dim, out mbImg);
+				PhantomUI.Place(mb, 0, 0.5f, 1030, -14, 190, 10);
+				PhantomUI.SetBar(mbImg, unlocked ? ProgressionStore.MasteryProgress(ww.Id) : 0f);
+				var mkl = PhantomUI.Label(row, "MKills", unlocked ? mk + " HẠ" : "CẦN CẤP " + ww.UnlockLevel, 15, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
+				PhantomUI.Place(mkl.rectTransform, 0, 0.5f, 1232, -14, 140, 22);
+
+				if (equipped) {
+					var eq = PhantomUI.Label(row, "Eq", "ĐANG TRANG BỊ", 19, PhantomTheme.Cyan, PhantomTheme.Mono, TextAnchor.MiddleCenter);
+					PhantomUI.Place(eq.rectTransform, 1, 0.5f, -20, 0, 190, 30);
+				}
+				else if (unlocked) {
+					var eqBtn = PhantomUI.Button(row, "Equip", "TRANG BỊ", ButtonKind.Cyan, delegate {
+						ProgressionStore.SetEquipped(ww.Id);
+						PhantomAudio.PlayAux("weapon_switch", 0.8f);
+						Rebuild();
+					}, 20);
+					PhantomUI.Place((RectTransform)eqBtn.transform, 1, 0.5f, -18, 0, 190, 56);
+				}
+				else {
+					var unlockBtn = PhantomUI.Button(row, "Unlock", "MỞ KHÓA · " + ww.UnlockCost + " XU", ButtonKind.Danger, delegate {
+						string msg;
+						bool ok = ProgressionStore.TryUnlockWeapon(ww.Id, out msg);
+						notice = msg; noticeAt = Time.unscaledTime;
+						PhantomAudio.PlayAux(ok ? "ui_click" : "empty_click", 0.8f);
+						Rebuild();
+					}, 19);
+					PhantomUI.Place((RectTransform)unlockBtn.transform, 1, 0.5f, -18, 0, 230, 56);
+					PhantomUI.SetButtonEnabled(unlockBtn, ww.UnlockCost > 0 && ProgressionStore.Coins >= ww.UnlockCost);
+				}
 				idx++;
 			}
-			var foot = PhantomUI.Label(content, "Foot", "Bắn tỉa = đầu ×2.0 · thân ×1.0 · tay ×0.75 · chân ×0.70. Giáp hấp thụ 50% sát thương cho đến khi vỡ. Bắn vào đầu cộng thêm +25 điểm.", 20, PhantomTheme.Faint, PhantomTheme.Body, TextAnchor.LowerLeft);
-			PhantomUI.Place(foot.rectTransform, 0, 0, 66, 22, 1700, 28);
+			var foot = PhantomUI.Label(content, "Foot", "Đạt đủ cấp sẽ tự mở khóa vũ khí  ·  hoặc dùng xu mở sớm  ·  Tinh thông: Đồng 15 · Bạc 50 · Vàng 120 · Bạch Kim 250 · Kim Cương 500 hạ.", 19, PhantomTheme.Faint, PhantomTheme.Body, TextAnchor.LowerLeft);
+			PhantomUI.Place(foot.rectTransform, 0, 0, 66, 18, 1750, 28);
+			NoticeBar();
 		}
 
 		private void Headers(Transform row, string[] labels, float[] xs) {

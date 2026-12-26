@@ -1069,6 +1069,7 @@ namespace ShootAR.Phantom
 				reloading = false;
 				nextFireAt = 0f;
 				wasAlive = true;
+				BreakKillstreak();
 				if (lan.Self != null) SyncFromServerSpawn(lan.Self.Pos, lan.Self.Yaw);
 				ShowBanner("BẮT ĐẦU TRẬN ĐẤU", lan.Mode == "infection" ? "SINH TỒN TRƯỚC DỊCH BỆNH" : (lan.Mode == "ctf" ? "CƯỚP CỜ VỀ CĂN CỨ" : "HẠ GỤC ĐỐI THỦ"));
 			}
@@ -1142,6 +1143,8 @@ namespace ShootAR.Phantom
 				string wid = Json.GetString(p, "weaponId", "");
 				bool ownKill = killerId == lan.SelfId;
 				PushFeed(killerName, victimName, head, ownKill);
+				if (ownKill && victimId != lan.SelfId) OnOwnKill(head);
+				if (victimId == lan.SelfId) BreakKillstreak();
 				LanPlayer vp = lan != null ? lan.GetPlayer(victimId) : null;
 				Vector3 vpos = vp != null ? vp.Pos : (lan != null && lan.Self != null ? lan.Self.Pos : Vector3.zero);
 				if (!ownKill) PhantomAudio.PlayAux3D(victimId == lan.SelfId ? "player_down" : "hit_target", vpos, 0.75f, 1f, 2f, 28f);

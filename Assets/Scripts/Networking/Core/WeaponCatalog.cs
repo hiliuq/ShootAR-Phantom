@@ -31,6 +31,8 @@ namespace ShootAR.Net
 		public string HitEffect;     // impact style tag
 		public string ViewModel;     // archetype for the procedural 3D view model
 		public bool Scoped;
+		public int UnlockLevel = 1;  // account level required before it can be unlocked (or bought early with coins)
+		public int UnlockCost = 0;   // coin price to unlock early; 0 = free / level-only
 
 		public bool IsAutomatic { get { return FireMode == "Auto"; } }
 		public bool IsBurst { get { return FireMode == "Burst"; } }
@@ -167,7 +169,37 @@ namespace ShootAR.Net
 			plasma.FireSound = "energy_blaster"; plasma.FireVariants = 3; plasma.MuzzleStyle = "energy"; plasma.HitEffect = "hit_armor";
 			list.Add(plasma);
 
+			// Progression ladder: first four weapons are free, the rest unlock by level or coins.
+			ApplyUnlocks(list, new Dictionary<string, int[]> {
+				{ "standard_pistol", new[] { 1, 0 } }, { "heavy_pistol", new[] { 1, 0 } },
+				{ "suppressed_pistol", new[] { 1, 0 } }, { "burst_pistol", new[] { 1, 0 } },
+				{ "revolver", new[] { 2, 180 } }, { "compact_smg", new[] { 2, 220 } },
+				{ "rapid_smg", new[] { 3, 260 } }, { "tactical_smg", new[] { 4, 300 } },
+				{ "assault_rifle", new[] { 3, 320 } }, { "burst_assault_rifle", new[] { 5, 360 } },
+				{ "carbine_rifle", new[] { 4, 360 } }, { "bullpup_rifle", new[] { 5, 420 } },
+				{ "battle_rifle", new[] { 6, 480 } }, { "dmr", new[] { 7, 540 } },
+				{ "bolt_sniper", new[] { 8, 620 } }, { "semi_sniper", new[] { 7, 600 } },
+				{ "pump_shotgun", new[] { 5, 440 } }, { "auto_shotgun", new[] { 7, 560 } },
+				{ "double_barrel", new[] { 6, 500 } }, { "light_machine_gun", new[] { 8, 650 } },
+				{ "energy_blaster", new[] { 9, 750 } }, { "heavy_minigun", new[] { 11, 950 } },
+				{ "plasma_rifle", new[] { 12, 1100 } }
+			});
 			return list;
+		}
+
+		private static void ApplyUnlocks(List<WeaponSpec> list, Dictionary<string, int[]> table) {
+			foreach (var w in list) {
+				int[] v;
+				if (table.TryGetValue(w.Id, out v)) {
+					w.UnlockLevel = Math.Max(1, v[0]);
+					w.UnlockCost = Math.Max(0, v[1]);
+				}
+			}
+		}
+
+		/// <summary>Weapons available from the very first launch (no level or coin requirement).</summary>
+		public static bool IsFree(WeaponSpec w) {
+			return w != null && w.UnlockLevel <= 1 && w.UnlockCost <= 0;
 		}
 
 		public static List<string> Ids() {

@@ -203,14 +203,15 @@ namespace ShootAR.Phantom
 		private void BuildPickerRow(PhantomUI.ScrollList list, WeaponSpec w) {
 			string wid = w.Id;
 			bool selected = wid == curWeapon;
-			var row = PhantomUI.Panel(list.Content, "W_" + wid, selected ? PhantomTheme.Hex("1A2228") : PhantomTheme.Hex("131318"), selected ? PhantomTheme.Cyan : PhantomTheme.SurfaceLine, true, 2f);
+			bool unlocked = ProgressionStore.IsWeaponUnlocked(wid);
+			var row = PhantomUI.Panel(list.Content, "W_" + wid, selected ? PhantomTheme.Hex("1A2228") : PhantomTheme.Hex("131318"), selected ? PhantomTheme.Cyan : (unlocked ? PhantomTheme.SurfaceLine : PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.35f)), true, 2f);
 			PhantomUI.Layout(row.gameObject, 88f, 88f);
 
-			var icon = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(wid), Color.white);
+			var icon = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(wid), unlocked ? Color.white : new Color(1f, 1f, 1f, 0.32f));
 			PhantomUI.Place(icon.rectTransform, 0f, 0.5f, 14f, 0f, 72f, 72f);
 			icon.preserveAspect = true;
 
-			var name = PhantomUI.Label(row, "Name", w.Name.ToUpperInvariant(), 25, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.LowerLeft);
+			var name = PhantomUI.Label(row, "Name", w.Name.ToUpperInvariant(), 25, unlocked ? PhantomTheme.Text : PhantomTheme.Faint, PhantomTheme.Title, TextAnchor.LowerLeft);
 			PhantomUI.Place(name.rectTransform, 0f, 0.5f, 102f, 10f, 420f, 34f);
 			var cat = PhantomUI.Label(row, "Class", PhantomUI.WeaponClassLabel(w) + "  ·  " + PhantomUI.FireModeLabel(w), 15, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);
 			PhantomUI.Place(cat.rectTransform, 0f, 0.5f, 102f, -16f, 460f, 24f);
@@ -218,8 +219,24 @@ namespace ShootAR.Phantom
 			var stats = PhantomUI.Label(row, "Stats", PhantomUI.ShortStat(w), 17, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.MiddleLeft);
 			PhantomUI.Place(stats.rectTransform, 0f, 0.5f, 560f, 0f, 660f, 30f);
 
+			if (!unlocked) {
+				var lockLbl = PhantomUI.Label(row, "Lock", "CẦN CẤP " + w.UnlockLevel + "  ·  " + ProgressionStore.MasteryKills(wid) + " HẠ", 15, PhantomTheme.Yellow, PhantomTheme.Mono, TextAnchor.MiddleRight);
+				PhantomUI.Place(lockLbl.rectTransform, 1f, 0.5f, -196f, 0f, 240f, 30f);
+				var unlock = PhantomUI.Button(row, "Unlock", "MỞ KHÓA · " + w.UnlockCost + " XU", ButtonKind.Danger, delegate {
+					string msg;
+					bool ok = ProgressionStore.TryUnlockWeapon(wid, out msg);
+					ShowToast(msg);
+					PhantomAudio.PlayAux("ui_click", 0.8f);
+					if (ok) BuildPickerOverlay();
+				}, 18);
+				PhantomUI.Place((RectTransform)unlock.transform, 1f, 0.5f, -14f, 0f, 220f, 62f);
+				PhantomUI.SetButtonEnabled(unlock, w.UnlockCost > 0 && ProgressionStore.Coins >= w.UnlockCost);
+				return;
+			}
+
 			var btn = PhantomUI.Button(row, "Equip", selected ? "ĐANG DÙNG" : "CHỌN", selected ? ButtonKind.Ghost : ButtonKind.Cyan, delegate {
 				if (lan != null) lan.ChangeWeapon(wid);
+				ProgressionStore.SetEquipped(wid);
 				ClosePicker();
 			}, 20);
 			PhantomUI.Place((RectTransform)btn.transform, 1f, 0.5f, -14f, 0f, 172f, 62f);
