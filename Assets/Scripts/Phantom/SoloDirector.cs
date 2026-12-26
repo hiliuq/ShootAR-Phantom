@@ -49,7 +49,7 @@ namespace ShootAR.Phantom
 			public float shootAt;
 			public float shootInterval;
 			public float radius;
-			public bool bobbing;
+			public float bobbing;
 		}
 
 		private class EnemyShot
@@ -232,7 +232,7 @@ namespace ShootAR.Phantom
 		/// <summary>Sphere-casts the shot against active drones. Returns true if any drone was hit.</summary>
 		public bool TryHit(Vector3 origin, Vector3 dir, float damage, string weaponId, out bool killed) {
 			killed = false;
-			if (finishedShotLocked() || drones.Count == 0) return false;
+			if (Finished || paused || !running || drones.Count == 0) return false;
 			if (dir.sqrMagnitude < 1e-6f) return false;
 			dir.Normalize();
 			float bestDist = 60f;
@@ -276,8 +276,6 @@ namespace ShootAR.Phantom
 			}
 			return true;
 		}
-
-		private bool finishedShotLocked() { return Finished; }
 
 		private DroneUnit FindBoss() {
 			for (int i = 0; i < drones.Count; i++) if (drones[i].kind == DroneArchetype.BossQueen) return drones[i];
