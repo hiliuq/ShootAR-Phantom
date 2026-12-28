@@ -196,6 +196,7 @@ fabric.properties
 
 # Compiled Dynamic libraries
 *.so
+!Assets/Plugins/Android/libs/**/libphantom_vision.so
 *.dylib
 *.dll
 
