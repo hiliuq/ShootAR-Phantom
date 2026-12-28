@@ -19,6 +19,7 @@ namespace ShootAR.Phantom
 	{
 		private const float MoveSpeed = 4.3f;
 		private const float DragSensitivity = 0.14f;
+		private const float PoseHzNormal = 20f, PoseHzLowEnd = 10f;
 
 		// ---- AR Camera ----
 		private WebCamTexture arCamTex;

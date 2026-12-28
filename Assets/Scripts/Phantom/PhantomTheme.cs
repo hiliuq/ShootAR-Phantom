@@ -289,7 +289,7 @@ namespace ShootAR.Phantom
 				if (displayHz < 0) {
 					displayHz = 0;
 					try {
-						float v = Screen.currentResolution.refreshRateRatio.value;
+						float v = (float)Screen.currentResolution.refreshRateRatio.value;
 						if (v > 0f) displayHz = Mathf.RoundToInt(v);
 					} catch (System.Exception) { }
 				}
