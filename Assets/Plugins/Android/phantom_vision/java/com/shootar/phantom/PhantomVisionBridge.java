@@ -131,7 +131,7 @@ public final class PhantomVisionBridge implements SensorEventListener {
             imageReader = ImageReader.newInstance(width, height, android.graphics.ImageFormat.YUV_420_888, 3);
             imageReader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
                 @Override public void onImageAvailable(ImageReader reader) {
-                    onImageAvailable(reader, frameRotationDeg);
+                    PhantomVisionBridge.this.onImageAvailable(reader, frameRotationDeg);
                 }
             }, handler);
             cm.openCamera(backId, new CameraDevice.StateCallback() {
