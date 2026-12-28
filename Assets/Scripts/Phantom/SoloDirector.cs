@@ -33,7 +33,10 @@ namespace ShootAR.Phantom
 		public Action<DroneArchetype, int, Vector3> OnKill;
 		public Action<float, Vector3> OnPlayerDamage;
 		public Action<int, bool> OnWaveStart;
+		public Action<int, string> OnCoinsEarned;
 		public Action OnAllWavesCleared;
+		public int SessionCoins { get; private set; }
+		private bool waveRewardClaimed;
 
 		private class DroneUnit
 		{
@@ -77,6 +80,8 @@ namespace ShootAR.Phantom
 			Wave = 0;
 			Score = 0;
 			TotalKills = 0;
+			SessionCoins = 0;
+			waveRewardClaimed = false;
 			Finished = false;
 			paused = false;
 			running = true;
@@ -114,10 +119,11 @@ namespace ShootAR.Phantom
 			if (!running) return;
 			Wave++;
 			nextWaveAt = 0f;
+			waveRewardClaimed = false;
 			bool isBossWave = Wave % 3 == 0;
 			if (isBossWave) {
 				boss = SpawnDrone(DroneArchetype.BossQueen);
-				int guards = Wave >= 9 ? 3 : 2;
+				int guards = Wave / 3 + 1; // wave 3 -> 2, wave 6 -> 3, wave 9 -> 4
 				for (int i = 0; i < guards; i++) {
 					if (Wave >= 6 && i == 0) SpawnDrone(DroneArchetype.Sniper);
 					else SpawnDrone(i % 2 == 0 ? DroneArchetype.Shield : DroneArchetype.Scout);
@@ -126,7 +132,7 @@ namespace ShootAR.Phantom
 			}
 			else {
 				boss = null;
-				int budget = Mathf.Min(11, 3 + Wave);
+				int budget = Mathf.Min(11, 1 + Wave); // wave 1 -> 2 drones, +1 each wave, cap 11
 				int spawned = 0;
 				int i = 0;
 				while (spawned < budget) {
@@ -179,7 +185,7 @@ namespace ShootAR.Phantom
 					c = PhantomTheme.Danger; break;
 				case DroneArchetype.Sniper:
 					radius = UnityEngine.Random.Range(9.5f, 12.0f); y = 2.15f; sz = 0.5f; hp = 85f + Wave * 6f; speed = 0.45f; rate = 3.2f;
-					c = PhantomTheme.Hex("FF8A3D"); shape = PrimitiveType.Capsule; break;
+					c = PhantomTheme.PhText4; shape = PrimitiveType.Capsule; break;
 				case DroneArchetype.Swarm:
 					radius = UnityEngine.Random.Range(4.2f, 6.4f); y = 1.2f; sz = 0.34f; hp = 34f + Wave * 3f; speed = 1.9f; rate = 2.6f;
 					c = PhantomTheme.Yellow; shape = PrimitiveType.Sphere; break;
@@ -262,13 +268,17 @@ namespace ShootAR.Phantom
 				DroneArchetype k = hit.kind;
 				Vector3 deathPos = hit.pos;
 				bool wasBoss = k == DroneArchetype.BossQueen;
-				ProgressionStore.RecordKill(weaponId, false);
+				int extraCoins = CoinRewardFor(k);
+				int killCoins = ProgressionStore.RecordKill(weaponId, false) + extraCoins;
+				if (extraCoins > 0) ProgressionStore.GrantCoins(extraCoins);
+				SessionCoins += killCoins;
 				PhantomAudio.PlayAux3D("kill_confirm", deathPos, 0.9f, 1f, 2f, 30f);
 				if (wasBoss) PhantomAudio.PlayAux("victory", 0.55f);
 				if (hit.go != null) Destroy(hit.go);
 				drones.RemoveAt(bestIdx);
 				if (hit == boss) boss = FindBoss();
 				if (OnKill != null) OnKill(k, pts, deathPos);
+				if (OnCoinsEarned != null) OnCoinsEarned(killCoins, "HẠ " + KindLabel(k));
 				HandleWaveCleared();
 			}
 			else {
@@ -280,6 +290,36 @@ namespace ShootAR.Phantom
 		private DroneUnit FindBoss() {
 			for (int i = 0; i < drones.Count; i++) if (drones[i].kind == DroneArchetype.BossQueen) return drones[i];
 			return null;
+		}
+
+		public static string KindLabel(DroneArchetype k) {
+			switch (k) {
+				case DroneArchetype.Shield: return "KHIÊN";
+				case DroneArchetype.Bomber: return "BOMBER";
+				case DroneArchetype.Sniper: return "BẮN TỈA";
+				case DroneArchetype.Swarm: return "SWARM";
+				case DroneArchetype.BossQueen: return "BOSS QUEEN";
+				default: return "SCOUT";
+			}
+		}
+
+		private static int CoinRewardFor(DroneArchetype k) {
+			switch (k) {
+				case DroneArchetype.BossQueen: return 90;
+				case DroneArchetype.Sniper: return 12;
+				case DroneArchetype.Shield: return 10;
+				case DroneArchetype.Bomber: return 8;
+				case DroneArchetype.Scout: return 6;
+				case DroneArchetype.Swarm: return 4;
+				default: return 5;
+			}
+		}
+
+		private void AwardWaveCoins(int coins, string reason) {
+			if (coins <= 0) return;
+			ProgressionStore.GrantCoins(coins);
+			SessionCoins += coins;
+			if (OnCoinsEarned != null) OnCoinsEarned(coins, reason);
 		}
 
 		private static int ScoreFor(DroneArchetype k) {
@@ -296,6 +336,10 @@ namespace ShootAR.Phantom
 		private void HandleWaveCleared() {
 			if (drones.Count > 0) return;
 			boss = null;
+			if (!waveRewardClaimed) {
+				waveRewardClaimed = true;
+				AwardWaveCoins(10 + Wave * 5, "HOÀN THÀNH WAVE " + Wave);
+			}
 			if (Wave >= FinalWave) {
 				Finished = true;
 				StatusText = "HOÀN THÀNH " + FinalWave + " WAVE!";
@@ -395,7 +439,7 @@ namespace ShootAR.Phantom
 			Color col;
 			switch (d.kind) {
 				case DroneArchetype.BossQueen: dmg = 1.0f; speed = 8.5f; col = PhantomTheme.Purple; break;
-				case DroneArchetype.Sniper: dmg = 1.25f; speed = 15f; col = PhantomTheme.Hex("FF8A3D"); break;
+				case DroneArchetype.Sniper: dmg = 1.25f; speed = 15f; col = PhantomTheme.PhText4; break;
 				case DroneArchetype.Shield: dmg = 0.75f; speed = 9f; col = PhantomTheme.Cyan; break;
 				case DroneArchetype.Swarm: dmg = 0.35f; speed = 9f; col = PhantomTheme.Yellow; break;
 				default: dmg = 0.6f; speed = 9f; col = PhantomTheme.Yellow; break;

@@ -29,6 +29,8 @@ namespace ShootAR.Net
 		public bool LowEndMode = false;      // dedicated-host / weak phone optimisation
 		public bool DedicatedHost = false;   // host does not play, only serves
 		public bool FriendlyFire = true;
+		/// <summary>When true, server enforces AR camera obstacle/cover occlusion reported with shots.</summary>
+		public bool CoverCheck = false;
 		public float RespawnSec = 3f;
 		public bool RequireAllReady = true;
 		public List<string> AllowedWeapons = null; // null/empty = all
@@ -90,7 +92,7 @@ namespace ShootAR.Net
 				"mode", Mode, "killLimit", KillLimit, "timeLimit", TimeLimitSec,
 				"maxPlayers", MaxPlayers, "botCount", BotCount, "snapshotHz", SnapshotHz,
 				"lowEnd", LowEndMode, "dedicatedHost", DedicatedHost,
-				"friendlyFire", FriendlyFire, "respawnSec", RespawnSec,
+				"friendlyFire", FriendlyFire, "coverCheck", CoverCheck, "respawnSec", RespawnSec,
 				"requireAllReady", RequireAllReady, "allowedWeapons", AllowedListObjects());
 		}
 	}
@@ -141,6 +143,9 @@ namespace ShootAR.Net
 		public double RespawnAt;
 		public double DisconnectedAt;
 		public double LastPoseAt;
+		public float Speed;
+		public float AnimPhase;
+		public float Crouch01;
 		public int ShotsFired;
 		public int ShotsHit;
 	}
@@ -184,6 +189,7 @@ namespace ShootAR.Net
 		public const float AmmoBoxPickupRadius = 1.6f;
 		public const float PickupButtonRadius = 3.5f;
 		public const float SupplyRevealRadius = 6.5f; // Server only reveals crates when player walks close.
+		public const float MinSupplySpacing = 3.0f; // crates keep apart and clear of registered obstacles
 		public const double AmmoBoxRespawnSec = 10.0;
 		public const int CtfCaptureLimit = 3;
 		public const float FlagPickupRadius = 1.35f;
@@ -200,6 +206,8 @@ namespace ShootAR.Net
 		private static readonly string[] InitialSupplyKinds = { "ammo", "shield", "medkit", "uav" };
 
 		private readonly List<ServerAmmoBox> ammoBoxes = new List<ServerAmmoBox>();
+		private readonly List<Vec3> obstacles = new List<Vec3>();
+		public int ObstacleCount { get { return obstacles.Count; } }
 		private int nextAmmoBoxId = 1;
 		private double nextAmmoBoxSpawnAt;
 
@@ -529,6 +537,7 @@ namespace ShootAR.Net
 			tickCount = 0;
 			winnerId = ""; winnerTeam = -1; endReason = "";
 			ammoBoxes.Clear();
+			obstacles.Clear();
 			nextAmmoBoxId = 1;
 			for (int b = 0; b < MaxAmmoBoxes; b++)
 				SpawnAmmoBox(now, false, b < InitialSupplyKinds.Length ? InitialSupplyKinds[b] : null);
@@ -572,7 +581,7 @@ namespace ShootAR.Net
 			foreach (var p in OrderedPlayers()) plist.Add(SnapshotPlayer(p, now));
 			Broadcast(NetProtocol.MatchStart, Json.Obj(
 				"mode", config.Mode, "killLimit", config.KillLimit, "timeLimit", config.TimeLimitSec,
-				"respawnSec", config.RespawnSec, "friendlyFire", config.FriendlyFire,
+				"respawnSec", config.RespawnSec, "friendlyFire", config.FriendlyFire, "coverCheck", config.CoverCheck,
 				"snapshotHz", config.SnapshotHz, "allowedWeapons", config.AllowedListObjects(),
 				"serverTime", Math.Round(now, 3), "matchEndsAt", Math.Round(matchEndsAt, 3),
 				"ctfCaptureLimit", CtfCaptureLimit, "infectionZeroId", infectionZeroId,
@@ -655,7 +664,12 @@ namespace ShootAR.Net
 			Vec3 next = requested;
 			if (dist > allowed && dist > 1e-5f) next = p.Pos + delta * (allowed / dist);
 			next.Y = 0f;
+			Vec3 prevPos = p.Pos;
 			p.Pos = Hitboxes.ClampToArena(next);
+			float moved = (p.Pos - prevPos).LengthXZ();
+			p.Speed = moved / (float)dt;
+			if (p.Speed > 0.1f) p.AnimPhase += p.Speed * (float)dt * 3.1f;
+			else p.AnimPhase += (float)dt * 1.2f;
 			p.LastPoseAt = now;
 
 			// Check AR ammo box pickups around the player.
@@ -726,13 +740,29 @@ namespace ShootAR.Net
 			Vec3 origin = Hitboxes.EyeFor(p.Pos, p.Height);
 			float maxRange = w.EffectiveRange * 3.0f;
 
+			// Optional AR obstacle/cover metadata sent by client vision pipeline (Phase 4).
+			int occKind = Json.GetInt(msg.Payload, "occKind", 0);
+			float occDist = (float)Json.GetDouble(msg.Payload, "occDist", 0.0);
+			float occConf = (float)Json.GetDouble(msg.Payload, "occConf", 0.0);
+			float occAgeMs = (float)Json.GetDouble(msg.Payload, "occAgeMs", 9999.0);
+			string coverLabel = "";
+			float coverPen = 1f;
+			bool coverValid = config.CoverCheck && occKind >= 1 && occKind <= 5 && occConf >= 0.65f && occAgeMs >= 0f && occAgeMs <= 200f && occDist > 0.1f;
+			if (coverValid) {
+				coverPen = EvaluateCoverPenetration(occKind, w, out coverLabel);
+				Vec3 hit = origin + dir * occDist;
+				bool seen = false;
+				for (int oi = 0; oi < obstacles.Count; oi++) if ((obstacles[oi] - hit).Length() < 1.0f) { seen = true; break; }
+				if (!seen) obstacles.Add(new Vec3(hit.X, 0f, hit.Z));
+			}
+
 			// Targets snapshot at the start of the trigger pull.
 			var targets = new List<PlayerTarget>();
 			for (int i = 0; i < slots.Length; i++) {
 				ServerPlayer q = slots[i];
 				if (q == null || q == p || !q.Alive || !q.Connected) continue;
 				if ((config.Mode == "tdm" || config.Mode == "infection" || config.Mode == "ctf") && !config.FriendlyFire && q.Team == p.Team) continue;
-				targets.Add(new PlayerTarget { PlayerId = q.Id, Pos = q.Pos, YawDeg = q.Yaw, Height = q.Height });
+				targets.Add(BuildTarget(q));
 			}
 
 			var rays = new List<object>();
@@ -753,7 +783,13 @@ namespace ShootAR.Net
 
 					if (Hitboxes.RaycastTargets(origin, rayDir, targets, maxRange, p.Id, out th)) {
 						ServerPlayer victim;
-						if (byId.TryGetValue(th.PlayerId, out victim) && victim.Alive) {
+						if (coverValid && occDist < th.Distance && coverPen <= 0.001f) {
+							// Solid cover (concrete wall / vehicle metal) blocks shot before reaching player.
+							point = origin + rayDir * occDist;
+							hitType = "cover";
+							hitboxName = coverLabel;
+						}
+						else if (byId.TryGetValue(th.PlayerId, out victim) && victim.Alive) {
 							point = th.Point;
 							hitType = "player";
 							hitPlayerId = victim.Id;
@@ -763,12 +799,14 @@ namespace ShootAR.Net
 								float over = (th.Distance - w.EffectiveRange) / Math.Max(1f, w.EffectiveRange * 2f);
 								falloff = Math.Max(0.4f, 1f - 0.6f * over);
 							}
-							float raw = w.Damage * th.Multiplier * falloff;
+							float pen = (coverValid && occDist < th.Distance) ? coverPen : 1f;
+							float raw = w.Damage * th.Multiplier * falloff * pen;
 							dealt = ApplyDamage(victim, raw, p, th.Kind, w, now, out killed);
 							anyHit = true;
 							if (killed) { anyKill = true; if (th.Kind == HitboxKind.Head) anyHeadshot = true; }
 							damaged[victim.Id] = victim;
-							hitsSummary.Add(Json.Obj("playerId", victim.Id, "hitbox", hitboxName, "damage", Round1(dealt), "killed", killed));
+							hitsSummary.Add(Json.Obj("playerId", victim.Id, "hitbox", hitboxName, "damage", Round1(dealt), "killed", killed,
+								"cover", (coverValid && occDist < th.Distance) ? coverLabel : ""));
 						}
 						else {
 							point = th.Point;
@@ -1175,12 +1213,31 @@ namespace ShootAR.Net
 		}
 
 		private void SpawnAmmoBox(double now, bool broadcast, string forcedKind = null) {
-			float angle = rng.NextFloat() * (float)(Math.PI * 2.0);
-			float dist = 2.5f + rng.NextFloat() * 8.0f;
+			// Open-world supplies spawn on the floor near a connected player so they stay reachable anywhere.
+			Vec3 center = Vec3.Zero;
+			int alive = 0;
+			for (int i = 0; i < slots.Length; i++) {
+				ServerPlayer sp = slots[i];
+				if (sp == null || !sp.Connected) continue;
+				center = center + sp.Pos;
+				alive++;
+			}
+			if (alive > 0) center = center * (1f / alive);
+			Vec3 pos = center;
+			for (int attempt = 0; attempt < 24; attempt++) {
+				float angle = rng.NextFloat() * (float)(Math.PI * 2.0);
+				float dist = 2.5f + rng.NextFloat() * 8.0f;
+				Vec3 cand = new Vec3(center.X + (float)Math.Sin(angle) * dist, 0f, center.Z + (float)Math.Cos(angle) * dist);
+				pos = cand;
+				bool ok = true;
+				for (int i = 0; i < ammoBoxes.Count && ok; i++) if ((ammoBoxes[i].Pos - cand).LengthXZ() < MinSupplySpacing) ok = false;
+				for (int i = 0; i < obstacles.Count && ok; i++) if ((obstacles[i] - cand).LengthXZ() < MinSupplySpacing) ok = false;
+				if (ok) break;
+			}
 			var box = new ServerAmmoBox {
 				Id = "sup_" + (nextAmmoBoxId++),
 				Kind = forcedKind ?? PickSupplyKind(),
-				Pos = new Vec3((float)Math.Sin(angle) * dist, 0f, (float)Math.Cos(angle) * dist)
+				Pos = pos
 			};
 			ammoBoxes.Add(box);
 			if (broadcast) {
@@ -1458,7 +1515,13 @@ namespace ShootAR.Net
 				if (move.LengthSquared() > 1e-5f) {
 					float speed = 2.25f + (p.Slot % 3) * 0.18f;
 					p.Pos = Hitboxes.ClampToArena(new Vec3(p.Pos.X + move.X * speed * dt, 0f, p.Pos.Z + move.Z * speed * dt));
+					p.Speed = speed;
+					p.AnimPhase += speed * dt * 3.1f;
 					CheckAmmoBoxPickup(p, now);
+				}
+				else {
+					p.Speed = 0f;
+					p.AnimPhase += dt * 1.2f;
 				}
 
 				// ---- Aim & fire ----
@@ -1521,7 +1584,7 @@ namespace ShootAR.Net
 				ServerPlayer q = slots[i];
 				if (q == null || q == p || !q.Alive || !q.Connected) continue;
 				if (IsFriendly(p, q)) continue;
-				targets.Add(new PlayerTarget { PlayerId = q.Id, Pos = q.Pos, YawDeg = q.Yaw, Height = q.Height });
+				targets.Add(BuildTarget(q));
 			}
 			if (targets.Count == 0) return;
 
@@ -1636,6 +1699,39 @@ namespace ShootAR.Net
 		private void EmitEvent(string type, Dictionary<string, object> payload, int connId = 0) {
 			var ev = new ServerEvent { Type = type, Payload = payload, ConnId = connId };
 			onEvent(ev);
+		}
+
+		private static PlayerTarget BuildTarget(ServerPlayer q) {
+			return new PlayerTarget {
+				PlayerId = q.Id,
+				Pos = q.Pos,
+				YawDeg = q.Yaw,
+				Height = q.Height,
+				HasPose = true,
+				Pose = new HumanoidPoseInput {
+					Speed = q.Speed,
+					PitchDeg = q.Pitch,
+					Crouch01 = q.Crouch01,
+					Phase = q.AnimPhase,
+					Reloading = q.Reloading,
+					IncludeFingers = false // set dynamically per ray distance inside RaycastTargets
+				}
+			};
+		}
+
+		/// <summary>Material penetration rules matching PvObstacleKind in phantom_vision.h.</summary>
+		private static float EvaluateCoverPenetration(int occKind, WeaponSpec w, out string label) {
+			switch (occKind) {
+				case 1: label = "wall_concrete"; return 0f;
+				case 2:
+					label = "vehicle_metal";
+					if (w != null && (w.Category == "Sniper" || w.Id == "bolt_sniper" || w.Id == "railgun")) return 0.25f;
+					return 0f;
+				case 3: label = "vehicle_glass"; return 0.70f;
+				case 4: label = "wood_furniture"; return 0.55f;
+				case 5: label = "foliage"; return 0.95f;
+				default: label = ""; return 1f;
+			}
 		}
 
 		private static string HitboxName(HitboxKind k) {

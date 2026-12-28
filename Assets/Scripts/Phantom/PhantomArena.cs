@@ -19,8 +19,6 @@ namespace ShootAR.Phantom
 	{
 		private const float MoveSpeed = 4.3f;
 		private const float DragSensitivity = 0.14f;
-		private const float PoseHzNormal = 20f, PoseHzLowEnd = 10f;
-		public static bool ArCameraMode = true;
 
 		// ---- AR Camera ----
 		private WebCamTexture arCamTex;
@@ -122,6 +120,12 @@ namespace ShootAR.Phantom
 			public float targetYaw;
 			public bool placed;
 			public int team;
+			public float animPhase;
+			public float animSpeed;
+			public GameObject skelRoot;
+			public LineRenderer[] skelLines;
+			public Transform[] jointDots;
+			public Vector3[] boneBuf;
 		}
 		private readonly Dictionary<string, Avatar> avatars = new Dictionary<string, Avatar>();
 		private readonly List<string> avatarScratch = new List<string>();
@@ -150,7 +154,6 @@ namespace ShootAR.Phantom
 			lan.OnNet += HandleNet;
 			gyroGain = PlayerPrefs.GetFloat("phantom.gyroGain", 0.85f);
 			gyroOn = PlayerPrefs.GetInt("phantom.gyro", SystemInfo.supportsGyroscope ? 1 : 0) == 1;
-			ArCameraMode = PlayerPrefs.GetInt("phantom.armode", ArCameraMode ? 1 : 0) == 1;
 			debugHitboxes = PhantomSettings.DebugHitboxes;
 			lastLookAt = Time.unscaledTime;
 			if (PhantomSettings.Torch) PhantomTorch.SetSafe(true);
@@ -187,7 +190,6 @@ namespace ShootAR.Phantom
 		// AR Camera Background (rear WebCamTexture passthrough)
 		// ==================================================================
 		private void BuildArCameraBackground() {
-			if (!ArCameraMode) return;
 #if UNITY_2018_3_OR_NEWER && UNITY_ANDROID && !UNITY_EDITOR
 			if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera)) {
 				if (!arCamRequested) {
@@ -223,7 +225,7 @@ namespace ShootAR.Phantom
 		}
 
 		private void TryStartArCamera() {
-			if (!ArCameraMode || arCamTex != null) return;
+			if (arCamTex != null) return;
 #if UNITY_2018_3_OR_NEWER && UNITY_ANDROID && !UNITY_EDITOR
 			if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera)) return;
 #elif UNITY_ANDROID && !UNITY_EDITOR
@@ -240,7 +242,7 @@ namespace ShootAR.Phantom
 #endif
 			WebCamDevice[] devices = WebCamTexture.devices;
 			if (devices == null || devices.Length == 0) {
-				if (arCamImage != null) arCamImage.color = PhantomTheme.Hex("07090E");
+				if (arCamImage != null) arCamImage.color = PhantomTheme.PhBg;
 				return;
 			}
 			string picked = devices[0].name;
@@ -259,7 +261,6 @@ namespace ShootAR.Phantom
 		}
 
 		private void UpdateArCamera() {
-			if (!ArCameraMode) return;
 			if (arCamTex == null) { TryStartArCamera(); return; }
 			if (arCamImage == null || arCamTex.width <= 16) return;
 			float ratio = (float)arCamTex.width / Mathf.Max(1f, arCamTex.height);
@@ -299,12 +300,12 @@ namespace ShootAR.Phantom
 			root.transform.SetParent(world, false);
 			root.transform.position = new Vector3(p.x, 0.32f, p.z);
 
-			Color crate = PhantomTheme.Hex("2F4B2C");
+			Color crate = PhantomTheme.PhSurface4;
 			Color band = PhantomTheme.Yellow;
 			Color glow = PhantomTheme.PhOk;
-			if (kind == "shield") { crate = PhantomTheme.Hex("154166"); band = PhantomTheme.Cyan; glow = PhantomTheme.Cyan; }
-			else if (kind == "medkit") { crate = PhantomTheme.Hex("EAEAEA"); band = PhantomTheme.Danger; glow = PhantomTheme.Green; }
-			else if (kind == "uav") { crate = PhantomTheme.Hex("3B1E5E"); band = PhantomTheme.Yellow; glow = PhantomTheme.Purple; }
+			if (kind == "shield") { crate = PhantomTheme.PhSurface4; band = PhantomTheme.Cyan; glow = PhantomTheme.Cyan; }
+			else if (kind == "medkit") { crate = PhantomTheme.PhSurface5; band = PhantomTheme.Danger; glow = PhantomTheme.Green; }
+			else if (kind == "uav") { crate = PhantomTheme.PhSurface5; band = PhantomTheme.Yellow; glow = PhantomTheme.Purple; }
 
 			Mesh crateMesh = LoadCrateMesh();
 			if (crateMesh != null) {
@@ -409,12 +410,6 @@ namespace ShootAR.Phantom
 					float stepLen = movingNow ? stride * 0.32f : stride * 0.85f;
 					Vector3 np = pos + new Vector3(Mathf.Sin(yr), 0f, Mathf.Cos(yr)) * stepLen;
 					np.y = 0f;
-					float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
-					if (r > Hitboxes.BoundsRadius * 0.88f && Time.unscaledTime - lastSafeWarnAt > 3f) {
-						lastSafeWarnAt = Time.unscaledTime;
-						ShowToast("CẢNH BÁO: GẦN RANH GIỚI VÙNG AN TOÀN");
-					}
-					if (r > Hitboxes.BoundsRadius) { float k = Hitboxes.BoundsRadius / r; np.x *= k; np.z *= k; }
 					pos = np;
 					poseTimer = Mathf.Min(poseTimer, 0.03f);
 				}
@@ -488,8 +483,6 @@ namespace ShootAR.Phantom
 				if (dist < 0.6 || dist > 25.0) return; // ignore jitter & teleport jumps
 				Vector3 np = pos + new Vector3((float)metersE, 0f, (float)metersN);
 				np.y = 0f;
-				float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
-				if (r > Hitboxes.BoundsRadius) { float k = Hitboxes.BoundsRadius / r; np.x *= k; np.z *= k; }
 				pos = np;
 				poseTimer = Mathf.Min(poseTimer, 0.04f);
 			}
@@ -587,7 +580,7 @@ namespace ShootAR.Phantom
 			var root = new GameObject("Flag_" + team);
 			root.transform.SetParent(world, false);
 			Color col = TeamColor(team);
-			Prim(PrimitiveType.Cylinder, "Pole", root.transform, new Vector3(0f, 1.15f, 0f), Vector3.zero, new Vector3(0.055f, 1.15f, 0.055f), PhantomTheme.Hex("C9CEDB"));
+			Prim(PrimitiveType.Cylinder, "Pole", root.transform, new Vector3(0f, 1.15f, 0f), Vector3.zero, new Vector3(0.055f, 1.15f, 0.055f), PhantomTheme.PhText4);
 			Prim(PrimitiveType.Cube, "Banner", root.transform, new Vector3(0.34f, 1.82f, 0f), Vector3.zero, new Vector3(0.68f, 0.44f, 0.045f), col);
 			Prim(PrimitiveType.Cylinder, "Base", root.transform, new Vector3(0f, 0.025f, 0f), Vector3.zero, new Vector3(1.25f, 0.025f, 1.25f), PhantomTheme.WithAlpha(col, 1f));
 			return root;
@@ -685,28 +678,20 @@ namespace ShootAR.Phantom
 		// ==================================================================
 		private static Color SlotColor(int slot) {
 			Color[] c = {
-				PhantomTheme.Cyan, PhantomTheme.Hex("FF8A3D"), PhantomTheme.Yellow, PhantomTheme.Purple,
-				PhantomTheme.Green, PhantomTheme.Hex("FF5FA2"), PhantomTheme.Hex("7AA2FF"), PhantomTheme.Hex("B8FF5A")
+				PhantomTheme.PhAccent, PhantomTheme.PhText4, PhantomTheme.PhWarn, PhantomTheme.PhText3,
+				PhantomTheme.PhOk, PhantomTheme.PhText5, PhantomTheme.PhText2, PhantomTheme.PhText6
 			};
 			return c[Mathf.Abs(slot) % c.Length];
 		}
 
-		private Color TeamColor(int team) { return (team & 1) == 0 ? PhantomTheme.Cyan : PhantomTheme.Hex("FFB02E"); }
+		private Color TeamColor(int team) { return (team & 1) == 0 ? PhantomTheme.PhAccent : PhantomTheme.PhText4; }
 
 		private Color PlayerColor(int slot, int team) {
 			if (lan != null) {
-				if (lan.Mode == "infection") return (team & 1) == 0 ? PhantomTheme.Cyan : PhantomTheme.Danger;
+				if (lan.Mode == "infection") return (team & 1) == 0 ? PhantomTheme.PhAccent : PhantomTheme.PhBad;
 				if (lan.Mode == "tdm" || lan.Mode == "ctf") return TeamColor(team);
 			}
 			return SlotColor(slot);
-		}
-
-		public static void SwitchArCameraMode(bool realAr) {
-			ArCameraMode = realAr;
-			PlayerPrefs.SetInt("phantom.armode", realAr ? 1 : 0);
-			PlayerPrefs.Save();
-			if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "Multiplayer")
-				UnityEngine.SceneManagement.SceneManager.LoadScene("Multiplayer");
 		}
 
 		private static Vector3 XZ(float angleDeg, float radius) {
@@ -753,7 +738,7 @@ namespace ShootAR.Phantom
 			camGo.transform.SetParent(world, false);
 			cam = camGo.AddComponent<Camera>();
 			cam.clearFlags = CameraClearFlags.SolidColor;
-			cam.backgroundColor = ArCameraMode ? new Color(0f, 0f, 0f, 0f) : PhantomTheme.Hex("07090E");
+			cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
 			cam.fieldOfView = 72f;
 			cam.nearClipPlane = 0.05f;
 			cam.farClipPlane = 140f;
@@ -761,76 +746,8 @@ namespace ShootAR.Phantom
 			cam.transform.position = new Vector3(0f, Hitboxes.EyeHeightFor(lan != null && lan.Self != null ? lan.Self.Height : Hitboxes.DefaultPlayerHeight), 0f);
 			camT = cam.transform;
 
-			if (ArCameraMode) {
-				BuildArCameraBackground();
-				return;
-			}
-
-			// ---- Floor discs (cylinder: height 2 * scale.y, diameter scale.xz) ----
-			Prim(PrimitiveType.Cylinder, "FloorOuterGlow", world, new Vector3(0, -0.075f, 0), Vector3.zero, new Vector3(30.2f, 0.02f, 30.2f), PhantomTheme.Hex("3A100E"));
-			Prim(PrimitiveType.Cylinder, "FloorRim", world, new Vector3(0, -0.06f, 0), Vector3.zero, new Vector3(29.6f, 0.04f, 29.6f), PhantomTheme.Hex("0A0B10"));
-			Prim(PrimitiveType.Cylinder, "Floor", world, new Vector3(0, -0.05f, 0), Vector3.zero, new Vector3(29.0f, 0.05f, 29.0f), PhantomTheme.Hex("14161D"));
-
-			// Grid lines every 3 m.
-			Color grid = PhantomTheme.Hex("20232D");
-			for (int i = -4; i <= 4; i++) {
-				if (i == 0) continue;
-				Prim(PrimitiveType.Cube, "GridX" + i, world, new Vector3(0, 0.003f, i * 3f), Vector3.zero, new Vector3(24.9f, 0.004f, 0.035f), grid);
-				Prim(PrimitiveType.Cube, "GridZ" + i, world, new Vector3(i * 3f, 0.003f, 0), Vector3.zero, new Vector3(0.035f, 0.004f, 24.9f), grid);
-			}
-
-			// Centre pad.
-			Prim(PrimitiveType.Cylinder, "CenterPadRing", world, new Vector3(0, 0.002f, 0), Vector3.zero, new Vector3(5.2f, 0.004f, 5.2f), PhantomTheme.Hex("1B2130"));
-			Prim(PrimitiveType.Cylinder, "CenterPad", world, new Vector3(0, 0.004f, 0), Vector3.zero, new Vector3(4.2f, 0.004f, 4.2f), PhantomTheme.Hex("0E1016"));
-			Prim(PrimitiveType.Cylinder, "CenterCore", world, new Vector3(0, 0.008f, 0), Vector3.zero, new Vector3(1.1f, 0.008f, 1.1f), PhantomTheme.WithAlpha(PhantomTheme.Accent, 1f));
-
-			// Spawn pads (slot ring radius 9 m, matching Hitboxes.SpawnPosition).
-			for (int slot = 0; slot < Hitboxes.SlotCount; slot++) {
-				float deg = slot * (360f / Hitboxes.SlotCount);
-				Vector3 p = XZ(deg, 9f);
-				Color sc = PlayerColor(slot, slot & 1);
-				Prim(PrimitiveType.Cylinder, "SpawnPad" + slot, world, new Vector3(p.x, 0.004f, p.z), Vector3.zero, new Vector3(2.2f, 0.004f, 2.2f), sc * 0.55f);
-				Prim(PrimitiveType.Cylinder, "SpawnPadIn" + slot, world, new Vector3(p.x, 0.006f, p.z), Vector3.zero, new Vector3(1.5f, 0.004f, 1.5f), PhantomTheme.Hex("0E1016"));
-				// Small outward-facing marker tick.
-				Vector3 dir = p.normalized;
-				Quaternion face = Quaternion.LookRotation(dir, Vector3.up);
-				GameObject tick = Prim(PrimitiveType.Cube, "SpawnTick" + slot, world, p + dir * 1.45f + Vector3.up * 0.35f, Vector3.zero, new Vector3(0.16f, 0.7f, 0.16f), sc);
-				tick.transform.rotation = face;
-				tick.transform.position = new Vector3(p.x + dir.x * 1.45f, 0.35f, p.z + dir.z * 1.45f);
-			}
-
-			// Boundary wall segments + neon strip + pillars.
-			int segs = 32;
-			for (int i = 0; i < segs; i++) {
-				float deg = i * (360f / segs);
-				Vector3 p = XZ(deg, 14.75f);
-				float chord = 2f * 14.75f * Mathf.Sin(Mathf.PI / segs) + 0.05f;
-				GameObject wall = Prim(PrimitiveType.Cube, "Wall" + i, world, new Vector3(p.x, 0.45f, p.z), Vector3.zero, new Vector3(chord, 0.9f, 0.22f), PhantomTheme.Hex("1A1D27"));
-				wall.transform.rotation = Quaternion.Euler(0f, deg, 0f);
-				Color strip = (i % 8 < 4) ? PhantomTheme.Accent : PhantomTheme.Cyan;
-				GameObject neon = Prim(PrimitiveType.Cube, "WallNeon" + i, world, new Vector3(p.x, 0.92f, p.z), Vector3.zero, new Vector3(chord, 0.05f, 0.2f), PhantomTheme.WithAlpha(strip, 1f));
-				neon.transform.rotation = Quaternion.Euler(0f, deg, 0f);
-			}
-			for (int i = 0; i < 16; i++) {
-				float deg = i * 22.5f + 11.25f;
-				Vector3 p = XZ(deg, 14.9f);
-				Prim(PrimitiveType.Cube, "Pillar" + i, world, new Vector3(p.x, 2.9f, p.z), Vector3.zero, new Vector3(0.72f, 5.8f, 0.72f), PhantomTheme.Hex("1C2029"));
-				Color cap = (i % 2 == 0) ? PhantomTheme.Accent : PhantomTheme.Hex("2BB7D6");
-				Prim(PrimitiveType.Cube, "PillarCap" + i, world, new Vector3(p.x, 5.86f, p.z), Vector3.zero, new Vector3(0.9f, 0.18f, 0.9f), cap);
-				Prim(PrimitiveType.Cube, "PillarBand" + i, world, new Vector3(p.x, 1.3f, p.z), Vector3.zero, new Vector3(0.78f, 0.08f, 0.78f), cap);
-			}
-
-			// Four gate banners (unlit slabs with accent top) at cardinal directions.
-			for (int i = 0; i < 4; i++) {
-				float deg = i * 90f;
-				Vector3 p = XZ(deg, 14.55f);
-				GameObject gate = Prim(PrimitiveType.Cube, "Gate" + i, world, new Vector3(p.x, 3.6f, p.z), Vector3.zero, new Vector3(3.6f, 0.22f, 0.34f), i % 2 == 0 ? PhantomTheme.Accent : PhantomTheme.Cyan);
-				gate.transform.rotation = Quaternion.Euler(0f, deg, 0f);
-				Vector3 gp = XZ(deg, 14.55f);
-				Vector3 gt = new Vector3(Mathf.Cos(deg * Mathf.Deg2Rad), 0f, -Mathf.Sin(deg * Mathf.Deg2Rad));
-				Prim(PrimitiveType.Cube, "GatePostA" + i, world, new Vector3(gp.x + gt.x * 1.85f, 1.8f, gp.z + gt.z * 1.85f), Vector3.zero, new Vector3(0.26f, 3.6f, 0.26f), PhantomTheme.Hex("262B38"));
-				Prim(PrimitiveType.Cube, "GatePostB" + i, world, new Vector3(gp.x - gt.x * 1.85f, 1.8f, gp.z - gt.z * 1.85f), Vector3.zero, new Vector3(0.26f, 3.6f, 0.26f), PhantomTheme.Hex("262B38"));
-			}
+			// Camera-only play: the real camera feed is always the arena background.
+			BuildArCameraBackground();
 		}
 
 		// ==================================================================
@@ -845,8 +762,8 @@ namespace ShootAR.Phantom
 			body.SetParent(root.transform, false);
 			av.body = body;
 
-			Color suit = PhantomTheme.Hex("1E212B");
-			Color dark = PhantomTheme.Hex("101218");
+			Color suit = PhantomTheme.PhSurface4;
+			Color dark = PhantomTheme.PhSurface2;
 			Color accent = av.accent;
 			// Legs
 			Prim(PrimitiveType.Cube, "LegL", body, new Vector3(-0.13f, 0.4f, 0f), Vector3.zero, new Vector3(0.17f, 0.8f, 0.22f), dark);
@@ -864,14 +781,11 @@ namespace ShootAR.Phantom
 			Prim(PrimitiveType.Cube, "ShoulderL", body, new Vector3(-0.27f, 1.32f, 0f), Vector3.zero, new Vector3(0.14f, 0.10f, 0.24f), accent);
 			Prim(PrimitiveType.Cube, "ShoulderR", body, new Vector3(0.27f, 1.32f, 0f), Vector3.zero, new Vector3(0.14f, 0.10f, 0.24f), accent);
 			// Weapon held forward-right.
-			Prim(PrimitiveType.Cube, "Gun", body, new Vector3(0.22f, 1.28f, 0.42f), Vector3.zero, new Vector3(0.07f, 0.12f, 0.5f), PhantomTheme.Hex("2C303B"));
+			Prim(PrimitiveType.Cube, "Gun", body, new Vector3(0.22f, 1.28f, 0.42f), Vector3.zero, new Vector3(0.07f, 0.12f, 0.5f), PhantomTheme.PhSurface5);
 			Prim(PrimitiveType.Cube, "GunTip", body, new Vector3(0.22f, 1.30f, 0.68f), Vector3.zero, new Vector3(0.05f, 0.05f, 0.08f), accent);
 
-			// In AR Camera mode each phone/player uses an invisible humanoid silhouette hitbox (Hitboxes.Defs).
-			// Hide the solid primitive body so the real person stays visible on camera.
-			if (ArCameraMode) {
-				body.gameObject.SetActive(false);
-			}
+			// Camera-only play: each remote player stays an invisible humanoid hitbox on the real feed.
+			body.gameObject.SetActive(false);
 
 			// World-space nameplate + health bar.
 			var npGo = new GameObject("Nameplate", typeof(RectTransform), typeof(Canvas));
@@ -889,7 +803,7 @@ namespace ShootAR.Phantom
 			av.nameText = PhantomUI.Label(npRt, "Name", p.Name, 40, accent, PhantomTheme.Bold, TextAnchor.LowerCenter);
 			PhantomUI.Place(av.nameText.rectTransform, 0.5f, 1f, 0f, -2f, 360f, 48f);
 			Color border = new Color(accent.r, accent.g, accent.b, 0.9f);
-			var bar = PhantomUI.Panel(npRt, "Bar", PhantomTheme.Hex("0A0B10"), border, true, 2f);
+			var bar = PhantomUI.Panel(npRt, "Bar", PhantomTheme.PhSurfaceTray, border, true, 2f);
 			PhantomUI.Place(bar, 0.5f, 0f, 0f, 10f, 300f, 22f);
 			var fill = PhantomUI.Img(bar, "Fill", PhantomTheme.Solid, accent);
 			fill.rectTransform.anchorMin = new Vector2(0, 0);
@@ -926,7 +840,13 @@ namespace ShootAR.Phantom
 				if ((av.targetPos - p.Pos).sqrMagnitude > 16f) {
 					av.root.transform.position = p.Pos;
 					av.root.transform.rotation = Quaternion.Euler(0f, p.Yaw, 0f);
+					av.animSpeed = 0f;
 				}
+				else if (dt > 0.001f) {
+					float spd = (p.Pos - av.targetPos).magnitude / dt;
+					av.animSpeed = Mathf.Lerp(av.animSpeed, Mathf.Clamp(spd, 0f, 6f), Mathf.Clamp01(dt * 10f));
+				}
+				av.animPhase += (av.animSpeed > 0.1f ? av.animSpeed * 3.1f : 1.2f) * dt;
 				av.targetPos = p.Pos;
 				av.targetYaw = p.Yaw;
 				Transform rt = av.root.transform;
@@ -939,6 +859,7 @@ namespace ShootAR.Phantom
 				if (av.nameText != null) av.nameText.text = p.Name + " (" + Mathf.RoundToInt(p.Height * 100f) + "cm)";
 				if (av.nameplate != null && camT != null) av.nameplate.rotation = camT.rotation;
 				if (av.hpFill != null) av.hpFill.rectTransform.localScale = new Vector3(Mathf.Clamp01(p.Health / 100f), 1f, 1f);
+				UpdateDebugSkeleton(av, p);
 			}
 			// Remove avatars for players who left the room.
 			avatarScratch.Clear();
@@ -949,6 +870,91 @@ namespace ShootAR.Phantom
 				Avatar av = avatars[avatarScratch[i]];
 				if (av.root != null) Destroy(av.root);
 				avatars.Remove(avatarScratch[i]);
+			}
+		}
+
+		private static readonly int[,] BoneEdges = new int[,] {
+			{ (int)HumanoidBoneId.Pelvis, (int)HumanoidBoneId.SpineLower },
+			{ (int)HumanoidBoneId.SpineLower, (int)HumanoidBoneId.SpineUpper },
+			{ (int)HumanoidBoneId.SpineUpper, (int)HumanoidBoneId.Chest },
+			{ (int)HumanoidBoneId.Chest, (int)HumanoidBoneId.Neck },
+			{ (int)HumanoidBoneId.Neck, (int)HumanoidBoneId.Head },
+			{ (int)HumanoidBoneId.Chest, (int)HumanoidBoneId.ClavicleL },
+			{ (int)HumanoidBoneId.ClavicleL, (int)HumanoidBoneId.UpperArmL },
+			{ (int)HumanoidBoneId.UpperArmL, (int)HumanoidBoneId.ForearmL },
+			{ (int)HumanoidBoneId.ForearmL, (int)HumanoidBoneId.HandL },
+			{ (int)HumanoidBoneId.Chest, (int)HumanoidBoneId.ClavicleR },
+			{ (int)HumanoidBoneId.ClavicleR, (int)HumanoidBoneId.UpperArmR },
+			{ (int)HumanoidBoneId.UpperArmR, (int)HumanoidBoneId.ForearmR },
+			{ (int)HumanoidBoneId.ForearmR, (int)HumanoidBoneId.HandR },
+			{ (int)HumanoidBoneId.Pelvis, (int)HumanoidBoneId.ThighL },
+			{ (int)HumanoidBoneId.ThighL, (int)HumanoidBoneId.CalfL },
+			{ (int)HumanoidBoneId.CalfL, (int)HumanoidBoneId.FootL },
+			{ (int)HumanoidBoneId.Pelvis, (int)HumanoidBoneId.ThighR },
+			{ (int)HumanoidBoneId.ThighR, (int)HumanoidBoneId.CalfR },
+			{ (int)HumanoidBoneId.CalfR, (int)HumanoidBoneId.FootR }
+		};
+
+		private void UpdateDebugSkeleton(Avatar av, LanPlayer p) {
+			if (!debugHitboxes) {
+				if (av.skelRoot != null && av.skelRoot.activeSelf) av.skelRoot.SetActive(false);
+				return;
+			}
+			if (av.skelRoot == null) {
+				av.skelRoot = new GameObject("DebugSkeleton");
+				av.skelRoot.transform.SetParent(av.root.transform, false);
+				int edgeCount = BoneEdges.GetLength(0);
+				av.skelLines = new LineRenderer[edgeCount];
+				Material mat = lineMat != null ? lineMat : PhantomMaterials.Line;
+				for (int i = 0; i < edgeCount; i++) {
+					var go = new GameObject("B_" + i);
+					go.transform.SetParent(av.skelRoot.transform, false);
+					var lr = go.AddComponent<LineRenderer>();
+					lr.material = mat;
+					lr.useWorldSpace = false;
+					lr.positionCount = 2;
+					lr.startWidth = 0.022f;
+					lr.endWidth = 0.018f;
+					lr.startColor = PhantomTheme.PhOk;
+					lr.endColor = PhantomTheme.PhText1;
+					av.skelLines[i] = lr;
+				}
+				int boneCount = (int)HumanoidBoneId.Count;
+				av.jointDots = new Transform[boneCount];
+				for (int i = 1; i < boneCount; i++) {
+					var sp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+					sp.name = "J_" + i;
+					Destroy(sp.GetComponent<Collider>());
+					sp.transform.SetParent(av.skelRoot.transform, false);
+					sp.transform.localScale = Vector3.one * (i == (int)HumanoidBoneId.Head ? 0.22f : 0.055f);
+					var rend = sp.GetComponent<Renderer>();
+					if (rend != null) rend.sharedMaterial = PhantomMaterials.Get(i == (int)HumanoidBoneId.Head ? PhantomTheme.PhWarn : PhantomTheme.PhOk);
+					av.jointDots[i] = sp.transform;
+				}
+				av.boneBuf = new Vector3[boneCount];
+			}
+			if (!av.skelRoot.activeSelf) av.skelRoot.SetActive(true);
+
+			// Build animated local skeleton using the shared ShootAR.Net HumanoidPose math.
+			float dist = camT != null ? Vector3.Distance(camT.position, av.root.transform.position) : 99f;
+			var pose = new HumanoidPoseInput {
+				Speed = av.animSpeed,
+				PitchDeg = p.Pitch,
+				Crouch01 = 0f,
+				Phase = av.animPhase,
+				Reloading = false,
+				IncludeFingers = dist <= HumanoidPose.FingerLodDistance
+			};
+			Vec3[] bones = new Vec3[(int)HumanoidBoneId.Count];
+			HumanoidPose.ComputeBones(pose, p.Height, bones);
+			float invScale = 1f / Mathf.Max(0.5f, Hitboxes.ScaleForHeight(p.Height));
+			for (int i = 0; i < bones.Length; i++) {
+				av.boneBuf[i] = new Vector3(bones[i].X * invScale, bones[i].Y * invScale, bones[i].Z * invScale);
+				if (av.jointDots[i] != null) av.jointDots[i].localPosition = av.boneBuf[i];
+			}
+			for (int i = 0; i < av.skelLines.Length; i++) {
+				av.skelLines[i].SetPosition(0, av.boneBuf[BoneEdges[i, 0]]);
+				av.skelLines[i].SetPosition(1, av.boneBuf[BoneEdges[i, 1]]);
 			}
 		}
 
@@ -1045,8 +1051,8 @@ namespace ShootAR.Phantom
 				float dist = Vector3.Distance(start, point);
 				if (dist < 0.5f) continue;
 				if (hit == "player") {
-					SpawnTracer(start, point, PhantomTheme.Hex("FFE27A"), 0.10f);
-					SpawnSpark(point, PhantomTheme.Hex("FFB02E"), 0.16f);
+					SpawnTracer(start, point, PhantomTheme.PhText2, 0.10f);
+					SpawnSpark(point, PhantomTheme.PhText4, 0.16f);
 				}
 				else {
 					SpawnTracer(start, point, new Color(col.r, col.g, col.b, 0.65f), 0.09f);

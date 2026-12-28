@@ -45,7 +45,7 @@ namespace ShootAR.Phantom
 			return PlayerPrefs.GetInt(Prefix + "wm." + weaponId, 0);
 		}
 
-		public static void RecordKill(string weaponId, bool headshot) {
+		public static int RecordKill(string weaponId, bool headshot) {
 			int xpGain = headshot ? 35 : 25;
 			int coinGain = headshot ? 15 : 10;
 			PlayerPrefs.SetInt(Prefix + "xp", Xp + xpGain);
@@ -56,6 +56,7 @@ namespace ShootAR.Phantom
 				PlayerPrefs.SetInt(k, PlayerPrefs.GetInt(k, 0) + 1);
 			}
 			PlayerPrefs.Save();
+			return coinGain;
 		}
 
 		public static void RecordMatchEnd(bool won, int kills) {
@@ -196,6 +197,12 @@ namespace ShootAR.Phantom
 			foreach (var w in Net.WeaponCatalog.All) PlayerPrefs.DeleteKey(Prefix + "wm." + w.Id);
 			foreach (var w in Net.WeaponCatalog.All) PlayerPrefs.DeleteKey(Prefix + "up." + w.Id);
 			PhantomSettings.LastWeapon = Net.WeaponCatalog.DefaultId;
+			PlayerPrefs.Save();
+		}
+
+		/// <summary>Direct coin reward (solo kill bonuses, wave clear, boss).</summary>
+		public static void GrantCoins(int coins) {
+			if (coins > 0) PlayerPrefs.SetInt(Prefix + "coins", Coins + coins);
 			PlayerPrefs.Save();
 		}
 

@@ -29,6 +29,8 @@ namespace ShootAR.Net
 		public Vec3 Pos;      // feet position
 		public float YawDeg;
 		public float Height;  // player height in meters (1.40 < h < 2.00; 0 => BasePlayerHeight)
+		public bool HasPose;
+		public HumanoidPoseInput Pose;
 	}
 
 	public struct TargetHit
@@ -151,6 +153,85 @@ namespace ShootAR.Net
 			return any;
 		}
 
+		/// <summary>Ray (world space) against an animated capsule-based humanoid skeleton (with close-range finger LOD).</summary>
+		public static bool RaycastPlayerPose(Vec3 origin, Vec3 dir, Vec3 feetPos, float yawDeg, float maxDist,
+			HumanoidPoseInput pose, out PlayerHit best, float heightMeters = BasePlayerHeight) {
+			best = default(PlayerHit);
+			float bestT = maxDist;
+			bool any = false;
+
+			Vec3 lo = ToLocal(origin - feetPos, yawDeg);
+			Vec3 ld = ToLocal(dir, yawDeg);
+			float ldLen = ld.Length();
+			if (ldLen < 1e-6f) return false;
+			ld = ld / ldLen;
+
+			var capsules = new List<CapsuleHitbox>(24);
+			HumanoidPose.BuildCapsules(pose, heightMeters, capsules);
+
+			for (int i = 0; i < capsules.Count; i++) {
+				CapsuleHitbox cap = capsules[i];
+				float t;
+				if (cap.IsSphere) {
+					if (!RaySphere(lo, ld, cap.A, cap.Radius, out t)) continue;
+				}
+				else {
+					if (!RayCapsule(lo, ld, cap.A, cap.B, cap.Radius, out t)) continue;
+				}
+				if (t >= 0f && t <= bestT) {
+					bestT = t;
+					best.Kind = cap.Kind;
+					best.Distance = t;
+					best.Multiplier = cap.Multiplier;
+					any = true;
+				}
+			}
+
+			if (any) best.Point = origin + dir.Normalized() * bestT;
+			return any;
+		}
+
+		/// <summary>Exact ray-capsule intersection (infinite cylinder clipped to [A,B] + end-cap spheres).</summary>
+		public static bool RayCapsule(Vec3 o, Vec3 d, Vec3 a, Vec3 b, float r, out float t) {
+			t = 0f;
+			Vec3 ba = b - a;
+			float baLenSq = Vec3.Dot(ba, ba);
+			if (baLenSq < 1e-6f) return RaySphere(o, d, a, r, out t);
+
+			float bestT = float.PositiveInfinity;
+			bool hit = false;
+
+			Vec3 oa = o - a;
+			float baba = baLenSq;
+			float bard = Vec3.Dot(ba, d);
+			float baoa = Vec3.Dot(ba, oa);
+			float rdoa = Vec3.Dot(d, oa);
+			float oaoa = Vec3.Dot(oa, oa);
+
+			float aa = baba - bard * bard;
+			float bb = baba * rdoa - baoa * bard;
+			float cc = baba * oaoa - baoa * baoa - r * r * baba;
+			float h = bb * bb - aa * cc;
+
+			if (h >= 0f && aa > 1e-6f) {
+				float ct = (-bb - (float)Math.Sqrt(h)) / aa;
+				if (ct >= 0f) {
+					float y = baoa + ct * bard;
+					if (y >= 0f && y <= baba) {
+						bestT = ct;
+						hit = true;
+					}
+				}
+			}
+
+			float ts;
+			if (RaySphere(o, d, a, r, out ts) && ts < bestT) { bestT = ts; hit = true; }
+			if (RaySphere(o, d, b, r, out ts) && ts < bestT) { bestT = ts; hit = true; }
+
+			if (hit) { t = bestT; return true; }
+			return false;
+		}
+
 		/// <summary>Nearest hit across several players.</summary>
 		public static bool RaycastTargets(Vec3 origin, Vec3 dir, IList<PlayerTarget> targets, float maxDist,
 			string ignorePlayerId, out TargetHit hit) {
@@ -161,7 +242,16 @@ namespace ShootAR.Net
 				PlayerTarget tgt = targets[i];
 				if (tgt.PlayerId == null || tgt.PlayerId == ignorePlayerId) continue;
 				PlayerHit ph;
-				if (!RaycastPlayer(origin, dir, tgt.Pos, tgt.YawDeg, bestT, out ph, tgt.Height)) continue;
+				bool hitOk;
+				if (tgt.HasPose) {
+					HumanoidPoseInput pose = tgt.Pose;
+					pose.IncludeFingers = (tgt.Pos - origin).Length() <= HumanoidPose.FingerLodDistance;
+					hitOk = RaycastPlayerPose(origin, dir, tgt.Pos, tgt.YawDeg, bestT, pose, out ph, tgt.Height);
+				}
+				else {
+					hitOk = RaycastPlayer(origin, dir, tgt.Pos, tgt.YawDeg, bestT, out ph, tgt.Height);
+				}
+				if (!hitOk) continue;
 				if (ph.Distance <= bestT) {
 					bestT = ph.Distance;
 					hit.PlayerId = tgt.PlayerId;
@@ -277,15 +367,9 @@ namespace ShootAR.Net
 			return (float)(Math.Atan2(d.X, d.Z) * 180.0 / Math.PI);
 		}
 
-		/// <summary>Clamp a feet position into the arena and keep it on the floor.</summary>
+		/// <summary>Open-world map: keep the feet on the floor plane with no boundary clamp.</summary>
 		public static Vec3 ClampToArena(Vec3 pos) {
-			float x = pos.X, z = pos.Z;
-			float r = (float)Math.Sqrt(x * x + z * z);
-			if (r > BoundsRadius) {
-				float k = BoundsRadius / r;
-				x *= k; z *= k;
-			}
-			return new Vec3(x, 0f, z);
+			return new Vec3(pos.X, 0f, pos.Z);
 		}
 
 		public static float ClampPitch(float pitchDeg) {

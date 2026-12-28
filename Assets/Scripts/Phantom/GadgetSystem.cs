@@ -119,7 +119,7 @@ namespace ShootAR.Phantom
 				if (g.go != null) {
 					g.go.transform.localScale = new Vector3(3.6f, 2.4f, 3.6f);
 					var r = g.go.GetComponent<Renderer>();
-					if (r != null) r.material = PhantomMaterials.Get(new Color(0.55f, 0.58f, 0.62f, 0.65f));
+					if (r != null) r.material = PhantomMaterials.Get(PhantomTheme.WithAlpha(PhantomTheme.PhText5, 0.65f));
 				}
 				PhantomAudio.PlayAux3D("impact_wall", g.pos, 0.7f, 0.8f, 2f, 24f);
 			}

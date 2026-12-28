@@ -64,6 +64,7 @@ namespace ShootAR.Phantom
 		public bool LowEnd;
 		public bool DedicatedHost;
 		public bool FriendlyFire = true;
+		public bool CoverCheck = false;
 		public float RespawnSec = 3f;
 		public string HostToken = "";
 		public int HostPort;
@@ -192,13 +193,13 @@ namespace ShootAR.Phantom
 		// ------------------------------------------------------------------
 		// Host / join
 		// ------------------------------------------------------------------
-		public ServerConfig BuildHostConfig(string roomName, string mode, int maxPlayers, int killLimit, float timeLimitSec, bool lowEnd, bool dedicated, int botCount = 0) {
+		public ServerConfig BuildHostConfig(string roomName, string mode, int maxPlayers, int killLimit, float timeLimitSec, bool lowEnd, bool dedicated, int botCount = 0, bool coverCheck = false) {
 			var cfg = new ServerConfig {
 				RoomCode = NetRandom.RoomCode(),
 				RoomName = string.IsNullOrEmpty(roomName) ? "Đấu Trường Phantom" : roomName,
 				HostName = PhantomSettings.PlayerName,
 				Mode = mode, MaxPlayers = maxPlayers, BotCount = botCount, KillLimit = killLimit, TimeLimitSec = timeLimitSec,
-				LowEndMode = lowEnd, DedicatedHost = dedicated,
+				LowEndMode = lowEnd, DedicatedHost = dedicated, CoverCheck = coverCheck,
 				SnapshotHz = lowEnd ? 8 : 12, RespawnSec = 3f, FriendlyFire = mode == "ffa" || mode == "gungame",
 				RequireAllReady = true
 			};
@@ -275,10 +276,26 @@ namespace ShootAR.Phantom
 		public void StartMatch() { Send(NetProtocol.MatchStart, Json.Obj("force", true)); }
 		public void Rematch() { Send(NetProtocol.MatchStart, Json.Obj("force", true)); }
 		public void BackToLobby() { Send(NetProtocol.MatchStart, Json.Obj("reset", true)); }
-		public void SendPose(Vector3 pos, float yawDeg, float pitchDeg) {
-			Send(NetProtocol.PlayerPose, Json.Obj("pos", Arr3(pos), "yaw", Math.Round(yawDeg, 1), "pitch", Math.Round(pitchDeg, 1)));
+		public void SendPose(Vector3 pos, float yawDeg, float pitchDeg, float crouch01 = 0f, string gait = "idle") {
+			Send(NetProtocol.PlayerPose, Json.Obj("pos", Arr3(pos), "yaw", Math.Round(yawDeg, 1), "pitch", Math.Round(pitchDeg, 1),
+				"crouch", Math.Round(Mathf.Clamp01(crouch01), 2), "gait", gait ?? "idle"));
 		}
-		public void SendShoot(Vector3 dir) { Send(NetProtocol.ShootRequest, Json.Obj("dir", Arr3(dir))); }
+		public void SendShoot(Vector3 dir) {
+			if (CoverCheck && PhantomVision.Available) {
+				VisionOcclusion occ;
+				PhantomVision.GetOcclusion(out occ);
+				if (occ.Kind != VisionObstacleKind.Open && occ.Kind != VisionObstacleKind.Person && occ.Confidence > 0f) {
+					Send(NetProtocol.ShootRequest, Json.Obj(
+						"dir", Arr3(dir),
+						"occKind", (int)occ.Kind,
+						"occDist", Math.Round(occ.EstimatedDistM, 2),
+						"occConf", Math.Round(occ.Confidence, 2),
+						"occAgeMs", Math.Round(occ.FrameAgeMs, 1)));
+					return;
+				}
+			}
+			Send(NetProtocol.ShootRequest, Json.Obj("dir", Arr3(dir)));
+		}
 		public void SendReload() { Send(NetProtocol.ReloadRequest, Json.Obj()); }
 		public void SendPickup(string boxId) { Send(NetProtocol.PickupRequest, Json.Obj("id", boxId ?? "")); }
 
@@ -414,6 +431,7 @@ namespace ShootAR.Phantom
 						TimeLimitSec = Json.GetFloat(p, "timeLimit", TimeLimitSec);
 						RespawnSec = Json.GetFloat(p, "respawnSec", RespawnSec);
 						FriendlyFire = Json.GetBool(p, "friendlyFire", FriendlyFire);
+						CoverCheck = Json.GetBool(p, "coverCheck", CoverCheck);
 						MatchEndsIn = Math.Max(0f, Json.GetFloat(p, "timeLimit", TimeLimitSec));
 						WinnerId = ""; WinnerTeam = -1; EndReason = ""; ServerShutdownSeen = false;
 						CaptureLimit = Json.GetInt(p, "ctfCaptureLimit", 3);

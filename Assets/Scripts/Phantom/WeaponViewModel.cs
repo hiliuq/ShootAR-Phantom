@@ -52,10 +52,10 @@ namespace ShootAR.Phantom
 			switch (style) {
 				case "energy": return PhantomTheme.Cyan;
 				case "heavy": return PhantomTheme.Yellow;
-				case "burst": return PhantomTheme.Hex("FFA63B");
-				case "rapid": return PhantomTheme.Hex("FFD27A");
-				case "suppressed": return PhantomTheme.Hex("A8C4FF");
-				default: return PhantomTheme.Hex("FFE0A0");
+				case "burst": return PhantomTheme.PhText3;
+				case "rapid": return PhantomTheme.PhWarn;
+				case "suppressed": return PhantomTheme.PhText4;
+				default: return PhantomTheme.PhText1;
 			}
 		}
 	}
@@ -229,9 +229,9 @@ namespace ShootAR.Phantom
 
 		/// <summary>Attach first-person character rig (arms, sleeves, gloves) from imported mesh assets.</summary>
 		private void BuildCharacterRig() {
-			AttachCharacterMesh("Models/Character/sleeves", "Sleeves", new Vector3(0.14f, -0.31f, -0.25f), new Vector3(14f, -6f, -8f), 0.34f, PhantomTheme.Hex("383D49"));
-			AttachCharacterMesh("Models/Character/arms", "Arms", new Vector3(0.08f, -0.27f, -0.19f), new Vector3(18f, -4f, 0f), 0.44f, PhantomTheme.Hex("B98C6A"));
-			AttachCharacterMesh("Models/Character/gloves", "Gloves", new Vector3(0.015f, -0.155f, -0.05f), new Vector3(10f, 0f, 0f), 0.17f, PhantomTheme.Hex("1A1B20"));
+			AttachCharacterMesh("Models/Character/sleeves", "Sleeves", new Vector3(0.14f, -0.31f, -0.25f), new Vector3(14f, -6f, -8f), 0.34f, PhantomTheme.PhSurface4);
+			AttachCharacterMesh("Models/Character/arms", "Arms", new Vector3(0.08f, -0.27f, -0.19f), new Vector3(18f, -4f, 0f), 0.44f, PhantomTheme.PhText4);
+			AttachCharacterMesh("Models/Character/gloves", "Gloves", new Vector3(0.015f, -0.155f, -0.05f), new Vector3(10f, 0f, 0f), 0.17f, PhantomTheme.PhSurface3);
 		}
 
 		private void AttachCharacterMesh(string resource, string name, Vector3 localPos, Vector3 localEuler, float targetSize, Color fallbackColor) {
@@ -261,23 +261,23 @@ namespace ShootAR.Phantom
 			basePos = Vector3.zero; baseEuler = Vector3.zero;
 			pivot.localPosition = basePos; pivot.localEulerAngles = baseEuler;
 
-			Color body = PhantomTheme.Hex("23252B");
-			Color bodyDark = PhantomTheme.Hex("14151A");
-			Color metal = PhantomTheme.Hex("4A4E5A");
-			Color grip = PhantomTheme.Hex("1A1B20");
+			Color body = PhantomTheme.PhSurface4;
+			Color bodyDark = PhantomTheme.PhSurface2;
+			Color metal = PhantomTheme.PhLine4;
+			Color grip = PhantomTheme.PhSurface3;
 			Color accent = spec != null && spec.ViewModel != null && spec.ViewModel.StartsWith("energy") ? PhantomTheme.Cyan : PhantomTheme.Accent;
 			if (spec != null && spec.MuzzleStyle == "heavy") accent = PhantomTheme.Yellow;
 
 			// Prefer imported APK weapon model (.obj under Resources/Models/Weapons/<id>).
-			if (TryBuildImportedModel(spec, PhantomTheme.Hex("323640"), accent)) { BuildCharacterRig(); return; }
+			if (TryBuildImportedModel(spec, PhantomTheme.PhSurface5, accent)) { BuildCharacterRig(); return; }
 
 			string a = Archetype;
 			float barLen = 0.34f, barR = 0.028f, bodyLen = 0.30f, bodyH = 0.085f, bodyW = 0.062f;
 			bool scope = false, suppressor = false, stock = true, mag = true, drum = false, pump = false, revolver = false, shotgun = false;
 			if (a == "pistol" || a == "pistol_heavy" || a == "pistol_suppressed") { barLen = 0.14f; bodyLen = 0.24f; stock = false; }
 			if (a == "pistol_suppressed") { suppressor = true; barLen = 0.24f; }
-			if (a == "pistol_heavy") { bodyW = 0.074f; bodyH = 0.10f; metal = PhantomTheme.Hex("6A6E7A"); }
-			if (a == "revolver") { barLen = 0.24f; stock = false; mag = false; revolver = true; metal = PhantomTheme.Hex("8A8E9A"); }
+			if (a == "pistol_heavy") { bodyW = 0.074f; bodyH = 0.10f; metal = PhantomTheme.PhText5; }
+			if (a == "revolver") { barLen = 0.24f; stock = false; mag = false; revolver = true; metal = PhantomTheme.PhText3; }
 			if (a.StartsWith("smg")) { barLen = 0.22f; bodyLen = 0.34f; if (a == "smg_compact") { barLen = 0.16f; bodyLen = 0.28f; } }
 			if (a == "rifle" || a == "carbine" || a == "battle" || a == "dmr") { barLen = 0.42f; bodyLen = 0.42f; if (a == "carbine") { barLen = 0.32f; bodyLen = 0.36f; } }
 			if (a == "bullpup") { barLen = 0.34f; bodyLen = 0.46f; }

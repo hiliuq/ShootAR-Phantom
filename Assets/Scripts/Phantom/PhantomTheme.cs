@@ -6,38 +6,52 @@ namespace ShootAR.Phantom
 	/// <summary>Phantom design tokens: colours, fonts, runtime sprites.</summary>
 	public static class PhantomTheme
 	{
+		// Legacy aliases mapped onto the PHANTOM neutral palette (no red/orange/purple/cyan/yellow).
 		public static readonly Color Bg = Hex("070708");
 		public static readonly Color Surface = Hex("121215");
 		public static readonly Color SurfaceRaised = Hex("16161A");
-		public static readonly Color SurfaceLine = Hex("26262C");
+		public static readonly Color SurfaceLine = Hex("222227");
 		public static readonly Color Text = Hex("E7E7EA");
 		public static readonly Color Dim = Hex("8B8B92");
-		public static readonly Color Faint = Hex("5B5B64");
-		public static readonly Color Accent = Hex("E01A14");
-		public static readonly Color AccentSoft = Hex("FF3B33");
-		public static readonly Color AccentDark = Hex("5A0D0B");
-		public static readonly Color Cyan = Hex("38E0F8");
-		public static readonly Color Yellow = Hex("EAC836");
-		public static readonly Color Purple = Hex("B12CDC");
-		public static readonly Color Green = Hex("3FE08A");
+		public static readonly Color Faint = Hex("5D5D64");
+		public static readonly Color Accent = Hex("EDEDED");
+		public static readonly Color AccentSoft = Hex("C9C9CF");
+		public static readonly Color AccentDark = Hex("16161A");
+		public static readonly Color Cyan = Hex("C9C9CF");
+		public static readonly Color Yellow = Hex("F7BC50");
+		public static readonly Color Purple = Hex("EDEDED");
+		public static readonly Color Green = Hex("66DA85");
 		public static readonly Color Danger = Hex("FF645F");
-		public static readonly Color Armor = Hex("EAC836");
+		public static readonly Color Armor = Hex("F7BC50");
 
 		// Exact PHANTOM web UI tokens (from PHANTOM.mhtml / ph4nt0m.lol)
 		public static readonly Color PhBg = Hex("070708");
+		public static readonly Color PhSurfaceTray = Hex("0A0A0C");
 		public static readonly Color PhSurface1 = Hex("0D0D10");
 		public static readonly Color PhSurface2 = Hex("0F0F12");
 		public static readonly Color PhSurface3 = Hex("121215");
 		public static readonly Color PhSurface4 = Hex("16161A");
 		public static readonly Color PhSurface5 = Hex("1C1C20");
+		public static readonly Color PhLine1 = Hex("16161A");
 		public static readonly Color PhLine2 = Hex("1F1F24");
 		public static readonly Color PhLine3 = Hex("222227");
 		public static readonly Color PhLine4 = Hex("2A2A30");
+		public static readonly Color PhText1 = Hex("F2F2F3");
+		public static readonly Color PhText2 = Hex("E7E7EA");
+		public static readonly Color PhText3 = Hex("C9C9CF");
+		public static readonly Color PhText4 = Hex("A9A9B0");
+		public static readonly Color PhText5 = Hex("8B8B92");
+		public static readonly Color PhText6 = Hex("6A6A72");
+		public static readonly Color PhText7 = Hex("5D5D64");
+		public static readonly Color PhText8 = Hex("4A4A52");
 		public static readonly Color PhAccent = Hex("EDEDED");
 		public static readonly Color PhAccentInk = Hex("0B0B0C");
 		public static readonly Color PhOk = Hex("66DA85");
 		public static readonly Color PhWarn = Hex("F7BC50");
+		public static readonly Color PhWarnInk = Hex("15120A");
 		public static readonly Color PhBad = Hex("FF645F");
+		public static readonly Color PhBadText = Hex("FF948C");
+		public static readonly Color PhDangerFill = Hex("E23439");
 		public static readonly Color PhScanline = new Color(1f, 1f, 1f, 0.025f);
 
 		public static Sprite PhantomLogo { get { return ImageSprite("UI/phantom_logo"); } }

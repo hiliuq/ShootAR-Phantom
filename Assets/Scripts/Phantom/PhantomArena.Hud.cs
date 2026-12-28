@@ -70,7 +70,7 @@ namespace ShootAR.Phantom
 			flashImg.raycastTarget = false;
 
 			// Red damage vignette (never blocks input).
-			dmgFlash = PhantomUI.StretchImg(hud, "DamageFlash", PhantomTheme.Solid, new Color(0.85f, 0.08f, 0.06f, 0f));
+			dmgFlash = PhantomUI.StretchImg(hud, "DamageFlash", PhantomTheme.Solid, PhantomTheme.WithAlpha(PhantomTheme.PhBad, 0f));
 			dmgFlash.raycastTarget = false;
 
 			// ---- Vitals (top-left, compact) ----
@@ -136,26 +136,26 @@ namespace ShootAR.Phantom
 			PhantomUI.Place(streakText.rectTransform, 0.5f, 1f, 0f, -122f, 640f, 32f);
 
 			// ---- Screen flash (muzzle) ----
-			fireFlash = PhantomUI.StretchImg(hud, "FireFlash", PhantomTheme.Solid, new Color(1f, 0.85f, 0.55f, 0f));
+			fireFlash = PhantomUI.StretchImg(hud, "FireFlash", PhantomTheme.Solid, new Color(1f, 1f, 1f, 0f));
 			fireFlash.raycastTarget = false;
 
 			// ---- Mini-radar (supplies, teammates, enemies on UAV/reveal) ----
 			radarRoot = PhantomUI.Rect(hud, "Radar");
 			PhantomUI.Place(radarRoot, 0f, 0.5f, 24f, 4f, 178f, 178f);
-			var radarDisc = PhantomUI.Img(radarRoot, "Disc", PhantomTheme.Circle, new Color(0.025f, 0.035f, 0.055f, 0.78f));
+			var radarDisc = PhantomUI.Img(radarRoot, "Disc", PhantomTheme.Circle, new Color(0.03f, 0.03f, 0.035f, 0.78f));
 			PhantomUI.Stretch(radarDisc.rectTransform);
 			radarDisc.raycastTarget = false;
 			var radarInner = PhantomUI.Img(radarRoot, "InnerRing", PhantomTheme.Circle, new Color(1f, 1f, 1f, 0.055f));
 			PhantomUI.Center(radarInner.rectTransform, 0f, 0f, 118f, 118f);
 			radarInner.raycastTarget = false;
-			var radarCore = PhantomUI.Img(radarRoot, "Core", PhantomTheme.Circle, new Color(0.025f, 0.035f, 0.055f, 0.95f));
+			var radarCore = PhantomUI.Img(radarRoot, "Core", PhantomTheme.Circle, new Color(0.03f, 0.03f, 0.035f, 0.95f));
 			PhantomUI.Center(radarCore.rectTransform, 0f, 0f, 112f, 112f);
 			radarCore.raycastTarget = false;
 			radarSweep = PhantomUI.Rect(radarRoot, "Sweep");
 			PhantomUI.Center(radarSweep, 0f, 0f, 168f, 2f);
 			var sweepImg = radarSweep.gameObject.AddComponent<Image>();
 			sweepImg.sprite = PhantomTheme.Solid;
-			sweepImg.color = new Color(0.22f, 0.88f, 0.97f, 0.14f);
+			sweepImg.color = new Color(1f, 1f, 1f, 0.08f);
 			sweepImg.raycastTarget = false;
 			radarSelfDot = PhantomUI.Img(radarRoot, "Self", PhantomTheme.Circle, PhantomTheme.Yellow);
 			PhantomUI.Center(radarSelfDot.rectTransform, 0f, 0f, 13f, 13f);
@@ -267,7 +267,7 @@ namespace ShootAR.Phantom
 			reloadBar.gameObject.SetActive(false);
 
 			// ---- Death panel ----
-			deathPanel = PhantomUI.Panel(hud, "DeathPanel", PhantomTheme.WithAlpha(PhantomTheme.Hex("1B0C0D"), 0.92f), PhantomTheme.Danger, false, 2f);
+			deathPanel = PhantomUI.Panel(hud, "DeathPanel", PhantomTheme.WithAlpha(PhantomTheme.PhSurface2, 0.92f), PhantomTheme.Danger, false, 2f);
 			PhantomUI.Center(deathPanel, 0f, 40f, 760f, 250f);
 			var dt = PhantomUI.Label(deathPanel, "T", "BẠN ĐÃ BỊ HẠ", 48, PhantomTheme.Danger, PhantomTheme.Title, TextAnchor.MiddleCenter);
 			PhantomUI.Place(dt.rectTransform, 0.5f, 1f, 0f, -12f, 720f, 58f);
@@ -394,11 +394,6 @@ namespace ShootAR.Phantom
 					Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
 					Vector3 np = pos + (fwd * mv.y + right * mv.x) * MoveSpeed * dt;
 					np.y = 0f;
-					float r = Mathf.Sqrt(np.x * np.x + np.z * np.z);
-					if (r > Hitboxes.BoundsRadius) {
-						float k = Hitboxes.BoundsRadius / r;
-						np.x *= k; np.z *= k;
-					}
 					pos = np;
 				}
 
@@ -483,7 +478,7 @@ namespace ShootAR.Phantom
 			// Screen muzzle flash.
 			if (fireFlash != null) {
 				float ft = 1f - (now - fireFlashAt) / 0.085f;
-				fireFlash.color = new Color(1f, 0.84f, 0.48f, ft > 0f ? Mathf.Clamp01(ft) * 0.22f : 0f);
+				fireFlash.color = new Color(1f, 1f, 1f, ft > 0f ? Mathf.Clamp01(ft) * 0.22f : 0f);
 			}
 
 			// Flashbang screen blinding effect + gadget cooldown labels.
@@ -539,7 +534,7 @@ namespace ShootAR.Phantom
 				float uavLeft = lan.UavEndTime - now;
 				if (uavLeft > 0f) {
 					var ub = new System.Text.StringBuilder();
-					ub.Append("<color=#C678FF>UAV " + Mathf.CeilToInt(uavLeft) + "s</color>");
+					ub.Append("<color=#EDEDED>UAV " + Mathf.CeilToInt(uavLeft) + "s</color>");
 					foreach (var op in lan.Players) {
 						if (op.Id == lan.SelfId || !op.Alive) continue;
 						Vector3 rel = op.Pos - pos;
@@ -581,7 +576,7 @@ namespace ShootAR.Phantom
 					if (weaponIcon != null) { weaponIcon.sprite = sp; weaponIcon.enabled = sp != null; }
 				}
 				float lowMark = spec.Magazine * 0.25f;
-				string magCol = visMag <= 0 ? "#FF645F" : (visMag <= lowMark ? "#EAC836" : "#E7E7EA");
+				string magCol = visMag <= 0 ? "#FF645F" : (visMag <= lowMark ? "#F7BC50" : "#E7E7EA");
 				ammoText.text = "<color=" + magCol + ">" + visMag + "</color> / " + visReserve;
 				bool rel = reloading;
 				if (reloadBar.gameObject.activeSelf != rel) reloadBar.gameObject.SetActive(rel);
@@ -638,7 +633,7 @@ namespace ShootAR.Phantom
 			if (dtHit < 1f) dmgA = (1f - dtHit) * 0.38f;
 			if (alive && hp < 35f) dmgA = Mathf.Max(dmgA, 0.12f + 0.06f * Mathf.Sin(now * 6f));
 			if (!alive && lan.Phase == "playing") dmgA = Mathf.Max(dmgA, 0.26f);
-			dmgFlash.color = new Color(0.85f, 0.08f, 0.06f, Mathf.Clamp01(dmgA));
+			dmgFlash.color = PhantomTheme.WithAlpha(PhantomTheme.PhBad, Mathf.Clamp01(dmgA));
 
 			// Death panel.
 			bool showDeath = !alive && lan.Phase == "playing" && self != null && !overlayBlocksPlay;
@@ -649,7 +644,7 @@ namespace ShootAR.Phantom
 				if (!string.IsNullOrEmpty(deathWeaponName)) detail.Append(deathWeaponName.ToUpperInvariant());
 				if (deathHeadshot) { if (detail.Length > 0) detail.Append("  ·  "); detail.Append("BẮN ĐẦU"); }
 				if (deathDistance >= 0f) { if (detail.Length > 0) detail.Append("  ·  "); detail.Append("KHOẢNG CÁCH ").Append(deathDistance.ToString("0.0")).Append("m"); }
-				string detailLine = detail.Length > 0 ? "\n<color=#EAC836>" + detail + "</color>" : "";
+				string detailLine = detail.Length > 0 ? "\n<color=#F7BC50>" + detail + "</color>" : "";
 				deathText.text = by + detailLine + "\n<color=#FF645F>HỒI SINH SAU " + Mathf.Max(0f, self.RespawnIn).ToString("0.0") + "s</color>";
 			}
 
@@ -686,10 +681,10 @@ namespace ShootAR.Phantom
 				return c != 0 ? c : b.Score.CompareTo(a.Score);
 			});
 			var standingsSb = new System.Text.StringBuilder();
-			standingsSb.Append("<color=#38E0F8>BẢNG XẾP HẠNG</color>  H/C   ĐIỂM\n");
+			standingsSb.Append("<color=#EDEDED>BẢNG XẾP HẠNG</color>  H/C   ĐIỂM\n");
 			for (int i = 0; i < list.Count && i < 8; i++) {
 				LanPlayer p = list[i];
-				string nm = p.Id == lan.SelfId ? "<color=#EAC836>" + Fit(p.Name, 12) + "</color>" : Fit(p.Name, 12);
+				string nm = p.Id == lan.SelfId ? "<color=#F7BC50>" + Fit(p.Name, 12) + "</color>" : Fit(p.Name, 12);
 				standingsSb.Append(nm).Append(' ').Append(p.Kills.ToString().PadLeft(2)).Append('/').Append(p.Deaths.ToString().PadLeft(2)).Append("  ").Append(p.Score.ToString().PadLeft(4)).Append('\n');
 			}
 			boardText.text = standingsSb.ToString();
@@ -828,7 +823,7 @@ namespace ShootAR.Phantom
 
 		private void PushFeed(string killer, string victim, bool headshot, bool selfKill) {
 			string line = killer + "  ⟶  " + victim + (headshot ? "  [ĐẦU]" : "");
-			string colored = selfKill ? "<color=#EAC836>▸ " + line + "</color>" : line;
+			string colored = selfKill ? "<color=#F7BC50>▸ " + line + "</color>" : line;
 			feed.Insert(0, new FeedEntry { line = colored, until = Time.unscaledTime + 7f });
 			while (feed.Count > 5) feed.RemoveAt(feed.Count - 1);
 			feedDirty = true;

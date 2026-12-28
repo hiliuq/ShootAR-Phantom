@@ -25,10 +25,13 @@ namespace ShootAR.Tests
 			TestJson();
 			TestWeaponCatalog();
 			TestHitboxes();
+			TestHumanoidCapsules();
 			TestCoreLobbyAndAuthority();
 			TestCoreCombatFlow();
 			TestCoreMatchModes();
 			TestCoreSuppliesAndModes();
+			TestCoverPenetration();
+			TestGaitAndSupplyPlacement();
 			TestDiscoveryCodec();
 			if (!skipSockets) TestLoopbackSockets();
 
@@ -155,7 +158,7 @@ namespace ShootAR.Tests
 			Vec3 sp = Hitboxes.SpawnPosition(0, out syaw);
 			Check(Math.Abs(sp.Z - 9f) < 1e-4f && Math.Abs(syaw - 180f) < 1e-3f, "slot 0 spawn at +Z facing centre");
 			Vec3 clamped = Hitboxes.ClampToArena(new Vec3(100, 5, 0));
-			Check(Math.Abs(clamped.LengthXZ() - Hitboxes.BoundsRadius) < 1e-3f && clamped.Y == 0f, "arena clamp");
+			Check(Math.Abs(clamped.X - 100f) < 1e-3f && Math.Abs(clamped.Z) < 1e-3f && clamped.Y == 0f, "open-world floor clamp");
 			Check(Hitboxes.ClampPitch(200f) == 85f && Hitboxes.AngleDelta(170f, -170f) < 20.1f && Hitboxes.AngleDelta(170f, -170f) > 19.9f, "angle helpers");
 
 			// ---- Mandatory body height: strictly 1.40m < h < 2.00m ----
@@ -769,23 +772,23 @@ namespace ShootAR.Tests
 				boxPos.Add(ReadPos(bd, "pos"));
 				boxIds.Add(Json.GetString(bd, "id"));
 			}
-			Check(kinds.Contains("ammo") && kinds.Contains("shield") && kinds.Contains("medkit") && kinds.Contains("uav"),
-				"initial supplies cover ammo/shield/medkit/uav");
+			Check(kinds.Contains("ammo") && kinds.Contains("medkit") && kinds.Contains("shield") && !kinds.Contains("uav"),
+				"initial supplies favor ammo/medkit/shield without uav spam");
 			Check(LanServerCore.AmmoBoxPickupRadius > 1.5f && LanServerCore.AmmoBoxPickupRadius < 1.7f &&
 				LanServerCore.PickupButtonRadius > 3.4f && LanServerCore.PickupButtonRadius < 3.6f,
 				"auto radius 1.6m, button radius 3.5m");
 
 			Vec3 p1pos = new Vec3(0f, 0f, 9f);
 			Vec3 p2pos = Hitboxes.SpawnPosition(1, out _);
-			// p1 wounds p2 once at spawn (torso): 24 raw -> armor -12, hp -12.
+			// p1 wounds p2 once at spawn (angled side shot clips p2's right arm capsule: 24 * 0.75 = 18 -> armor -9, hp -9).
 			Vec3 p1eye = new Vec3(p1pos.X, Hitboxes.EyeHeightFor(1.75f), p1pos.Z);
 			Vec3 dmgDir = DirTo(p1eye, p2pos, 1.25f);
 			sup.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dmgDir.X, dmgDir.Y, dmgDir.Z }));
 			var dmgHit = Json.AsList(sup.Last(1, NetProtocol.ShotResult).Payload["hits"]);
 			Check(dmgHit.Count == 1 && Json.GetString(Json.AsDict(dmgHit[0]), "playerId") == "p2", "p1 wounds p2 at spawn");
 			var wound = sup.Last(2, NetProtocol.HealthUpdate);
-			Check(wound != null && Math.Abs(Json.GetDouble(wound.Payload, "health") - 88.0) < 0.2 && Math.Abs(Json.GetDouble(wound.Payload, "armor") - 38.0) < 0.2,
-				"p2 health 88 armor 38 after torso hit");
+			Check(wound != null && Math.Abs(Json.GetDouble(wound.Payload, "health") - 91.0) < 0.2 && Math.Abs(Json.GetDouble(wound.Payload, "armor") - 41.0) < 0.2,
+				"p2 health 91 armor 41 after angled arm capsule hit");
 
 			// From spawn p2 is far from every box: button pickup is rejected.
 			sup.Clear();
@@ -812,17 +815,17 @@ namespace ShootAR.Tests
 			var au0 = sup.Last(2, NetProtocol.AmmoUpdate);
 			Check(au0 != null && Json.GetInt(au0.Payload, "reserve") == 60, "ammo box adds 12 reserve (48 -> 60)");
 
-			// Stand 3.0m from shield box (inside button, outside auto), then collect it: +50 armor (38 -> 88).
-			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[1], 3.0f));
+			// Stand 3.0m from shield box (box index 3 in balanced InitialSupplyKinds).
+			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[3], 3.0f));
 			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == col0, "no auto pickup at 3.0m from shield box");
 			sup.Clear();
-			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[1]));
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[3]));
 			var col1 = sup.Last(2, NetProtocol.AmmoBoxCollected);
 			Check(col1 != null && Json.GetString(col1.Payload, "kind") == "shield", "shield box collected by button at 3.0m");
 			var hu1 = sup.Last(2, NetProtocol.HealthUpdate);
-			Check(hu1 != null && Math.Abs(Json.GetDouble(hu1.Payload, "armor") - 88.0) < 0.2, "shield box restores +50 armor (38 -> 88)");
+			Check(hu1 != null && Math.Abs(Json.GetDouble(hu1.Payload, "armor") - 76.0) < 0.2, "shield box restores +35 armor (41 -> 76)");
 
-			// Walk inside the 1.6m auto radius of the medkit box -> auto pickup heals +45 (88 -> 100).
+			// Walk inside the 1.6m auto radius of the medkit box -> auto pickup heals +45 (91 -> 100).
 			sup.Clear();
 			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[2], 1.48f));
 			var col2 = sup.Last(2, NetProtocol.AmmoBoxCollected);
@@ -1222,6 +1225,190 @@ namespace ShootAR.Tests
 			Check(alice.Last(NetProtocol.ServerShutdown) != null, "SERVER_SHUTDOWN delivered on host stop");
 			Check(!host.IsRunning, "host stopped");
 			alice.S.Close();
+		}
+
+		private static void TestGaitAndSupplyPlacement() {
+			Section("Gait classifier (walk/sneak/anti-shake) & obstacle-free supplies");
+			var gd = new GaitDetector();
+			double t = 0.0;
+			// Initialize gravity vector.
+			gd.Update(new Vec3(0f, -1f, 0f), 0f, t, 0.05f);
+
+			// 1. Shake-in-place (hard peak > 1.85g or lateral shake) must NOT accept steps.
+			int acceptedAfterShake = 0;
+			for (int i = 0; i < 6; i++) {
+				t += 0.05;
+				if (gd.Update(new Vec3(0.8f, -1.95f, 0.6f), 190f, t, 0.05f).StepAccepted) acceptedAfterShake++;
+				t += 0.05;
+				if (gd.Update(new Vec3(0f, -0.98f, 0f), 10f, t, 0.05f).StepAccepted) acceptedAfterShake++;
+			}
+			Check(acceptedAfterShake == 0 && gd.RejectedShakes > 0, "phone shake rejected without moving forward");
+
+			// 2. Sneak (gentle vertical bounce 1.14g, slow cadence ~0.8s) requires 2 steps then reports Sneak + crouch.
+			gd.Reset();
+			t = 0.0;
+			gd.Update(new Vec3(0f, -1f, 0f), 0f, t, 0.05f);
+			bool sawSneak = false;
+			for (int step = 0; step < 3; step++) {
+				t += 0.10; gd.Update(new Vec3(0f, -1.0f, 0f), 4f, t, 0.05f);
+				t += 0.10; var rUp = gd.Update(new Vec3(0f, -1.14f, 0f), 5f, t, 0.05f);
+				t += 0.10; var rDn = gd.Update(new Vec3(0f, -0.98f, 0f), 4f, t, 0.05f);
+				if ((rUp.StepAccepted && rUp.State == GaitState.Sneak && rUp.Crouch01 > 0.4f) ||
+					(rDn.StepAccepted && rDn.State == GaitState.Sneak && rDn.Crouch01 > 0.4f)) sawSneak = true;
+				t += 0.50;
+			}
+			Check(sawSneak, "gentle rhythmic steps classified as sneak/crouch");
+
+			// 3. Walk (vertical bounce ~1.38g, steady cadence ~0.5s) accepted as Walk with full stride.
+			gd.Reset();
+			t = 0.0;
+			gd.Update(new Vec3(0f, -1f, 0f), 0f, t, 0.05f);
+			bool sawWalk = false;
+			for (int step = 0; step < 3; step++) {
+				t += 0.10; gd.Update(new Vec3(0f, -0.98f, 0f), 8f, t, 0.05f);
+				t += 0.10; var rUp = gd.Update(new Vec3(0f, -1.38f, 0f), 10f, t, 0.05f);
+				t += 0.10; var rDn = gd.Update(new Vec3(0f, -0.96f, 0f), 8f, t, 0.05f);
+				if ((rUp.StepAccepted && rUp.State == GaitState.Walk && rUp.StrideMultiplier > 0.9f) ||
+					(rDn.StepAccepted && rDn.State == GaitState.Walk && rDn.StrideMultiplier > 0.9f)) sawWalk = true;
+				t += 0.20;
+			}
+			Check(sawWalk, "steady vertical steps classified as walk");
+
+			// 4. Obstacle registration keeps supply crates clear of cars/walls.
+			var cfg = TestConfig();
+			cfg.Mode = "ffa";
+			cfg.CoverCheck = true;
+			var sim = StartKeep(2, cfg, new[] { "standard_pistol", "standard_pistol" });
+			var ms = sim.Last(1, NetProtocol.MatchStart);
+			var boxes = Json.AsList(ms.Payload["ammoBoxes"]);
+			bool spacedOk = true;
+			var pts = new List<Vec3>();
+			foreach (var bo in boxes) pts.Add(ReadPos(Json.AsDict(bo), "pos"));
+			for (int i = 0; i < pts.Count; i++) {
+				for (int j = i + 1; j < pts.Count; j++) {
+					if ((pts[i] - pts[j]).LengthXZ() < LanServerCore.MinSupplySpacing - 0.05f) spacedOk = false;
+				}
+			}
+			Check(spacedOk, "supply crates stay spaced >= 3.0m apart");
+
+			// Shooting at vehicle metal cover registers it in server obstacle cache.
+			float y2;
+			Vec3 p2 = Hitboxes.SpawnPosition(1, out y2);
+			Vec3 p1eye = new Vec3(0f, Hitboxes.EyeHeightFor(1.75f), 9f);
+			Vec3 dir = DirTo(p1eye, p2, 1.30f);
+			sim.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 2, "occDist", 3.0, "occConf", 0.90, "occAgeMs", 20.0));
+			Check(sim.Core.ObstacleCount >= 1, "verified cover shot registers obstacle for supply avoidance");
+		}
+
+		private static void TestCoverPenetration() {
+			Section("Cover occlusion & material penetration");
+			// 1. Vehicle metal closer than victim blocks pistol shot completely when CoverCheck=true.
+			var cfg = TestConfig();
+			cfg.Mode = "ffa";
+			cfg.CoverCheck = true;
+			var sim = StartKeep(2, cfg, new[] { "standard_pistol", "standard_pistol" });
+			float y2;
+			Vec3 p2 = Hitboxes.SpawnPosition(1, out y2);
+			Vec3 p1eye = new Vec3(0f, Hitboxes.EyeHeightFor(1.75f), 9f);
+			Vec3 dir = DirTo(p1eye, p2, 1.30f);
+
+			// Solid car cover at 3.0m (< ~6.7m target distance) blocks shot.
+			sim.Clear();
+			sim.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 2, "occDist", 3.0, "occConf", 0.85, "occAgeMs", 40.0));
+			var srBlock = sim.Last(1, NetProtocol.ShotResult);
+			var raysBlock = Json.AsList(srBlock.Payload["rays"]);
+			Check(raysBlock.Count == 1 && Json.GetString(Json.AsDict(raysBlock[0]), "hit") == "cover" &&
+				Json.GetString(Json.AsDict(raysBlock[0]), "hitbox") == "vehicle_metal", "vehicle metal blocks shot");
+			Check(sim.Last(2, NetProtocol.HealthUpdate) == null, "victim behind car takes zero damage");
+
+			// Low confidence frame (dark/blur) must NOT block shot.
+			sim.Now += 1.0;
+			sim.Clear();
+			sim.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 2, "occDist", 3.0, "occConf", 0.30, "occAgeMs", 40.0));
+			Check(sim.Last(2, NetProtocol.HealthUpdate) != null, "low confidence frame does not block shot");
+
+			// Stale frame (>200ms) must NOT block shot.
+			sim.Now += 1.0;
+			sim.Clear();
+			sim.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 1, "occDist", 3.0, "occConf", 0.90, "occAgeMs", 350.0));
+			Check(sim.Last(2, NetProtocol.HealthUpdate) != null, "stale cover frame ignored");
+
+			// Cover BEHIND target (occDist=15m > targetDist) must NOT block shot.
+			sim.Now += 1.0;
+			sim.Clear();
+			sim.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 1, "occDist", 15.0, "occConf", 0.90, "occAgeMs", 30.0));
+			Check(sim.Last(2, NetProtocol.HealthUpdate) != null, "wall behind victim does not block shot");
+
+			// Vehicle glass (0.70x) reduces damage vs open air hit.
+			sim.Now += 1.0;
+			sim.Clear();
+			sim.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 3, "occDist", 3.0, "occConf", 0.85, "occAgeMs", 30.0));
+			var glassHits = Json.AsList(sim.Last(1, NetProtocol.ShotResult).Payload["hits"]);
+			Check(glassHits.Count == 1 && Json.GetString(Json.AsDict(glassHits[0]), "cover") == "vehicle_glass", "vehicle glass penetration tagged");
+			double glassDmg = Json.GetDouble(Json.AsDict(glassHits[0]), "damage");
+			Check(glassDmg > 0 && glassDmg < 24.0, "vehicle glass reduces damage (" + glassDmg + " < 24)");
+
+			// CoverCheck=false ignores cover payload entirely.
+			var cfgOff = TestConfig();
+			cfgOff.Mode = "ffa";
+			cfgOff.CoverCheck = false;
+			var simOff = StartKeep(2, cfgOff, new[] { "standard_pistol", "standard_pistol" });
+			simOff.Clear();
+			simOff.Send(1, NetProtocol.ShootRequest, Json.Obj("dir", new List<object> { dir.X, dir.Y, dir.Z },
+				"occKind", 1, "occDist", 2.0, "occConf", 0.99, "occAgeMs", 10.0));
+			Check(simOff.Last(2, NetProtocol.HealthUpdate) != null, "CoverCheck=false ignores obstacle payload");
+		}
+
+		private static void TestHumanoidCapsules() {
+			Section("Humanoid capsule skeleton & animation");
+			float t;
+			// RayCapsule center hit, hemispherical cap hit, miss
+			Check(Hitboxes.RayCapsule(new Vec3(0, 0.5f, 3f), new Vec3(0, 0, -1f), new Vec3(0, 0, 0), new Vec3(0, 1f, 0), 0.1f, out t) && Math.Abs(t - 2.9f) < 1e-3f, "capsule center hit");
+			Check(Hitboxes.RayCapsule(new Vec3(0, 1.08f, 3f), new Vec3(0, 0, -1f), new Vec3(0, 0, 0), new Vec3(0, 1f, 0), 0.1f, out t), "capsule top cap hit");
+			Check(!Hitboxes.RayCapsule(new Vec3(0.5f, 0.5f, 3f), new Vec3(0, 0, -1f), new Vec3(0, 0, 0), new Vec3(0, 1f, 0), 0.1f, out t), "capsule miss");
+
+			// Standing skeleton bones & capsule counts
+			Vec3[] standBones = new Vec3[(int)HumanoidBoneId.Count];
+			HumanoidPose.ComputeBones(HumanoidPoseInput.Standing, 1.75f, standBones);
+			var capsNoFinger = new List<CapsuleHitbox>();
+			var capsWithFinger = new List<CapsuleHitbox>();
+			HumanoidPoseInput closePose = HumanoidPoseInput.Standing;
+			closePose.IncludeFingers = true;
+			int nBase = HumanoidPose.BuildCapsules(HumanoidPoseInput.Standing, 1.75f, capsNoFinger);
+			int nClose = HumanoidPose.BuildCapsules(closePose, 1.75f, capsWithFinger);
+			Check(nBase == 16 && nClose == 22, "capsule count base=16 fingerLOD=22");
+
+			// Crouch lowers head cleanly
+			HumanoidPoseInput crouch = HumanoidPoseInput.Standing;
+			crouch.Crouch01 = 1f;
+			Vec3[] crouchBones = new Vec3[(int)HumanoidBoneId.Count];
+			HumanoidPose.ComputeBones(crouch, 1.75f, crouchBones);
+			Check(crouchBones[(int)HumanoidBoneId.Head].Y < standBones[(int)HumanoidBoneId.Head].Y - 0.25f, "crouch lowers head bone");
+
+			// Run phase swings legs in opposite directions
+			HumanoidPoseInput runA = HumanoidPoseInput.Standing;
+			runA.Speed = 3.5f; runA.Phase = (float)(Math.PI * 0.5);
+			Vec3[] runBonesA = new Vec3[(int)HumanoidBoneId.Count];
+			HumanoidPose.ComputeBones(runA, 1.75f, runBonesA);
+			Check(runBonesA[(int)HumanoidBoneId.FootL].Z > 0.15f && runBonesA[(int)HumanoidBoneId.FootR].Z < -0.15f, "run cycle swings feet");
+
+			// RaycastPlayerPose hits standing head and scales with player height
+			Vec3 headPos = standBones[(int)HumanoidBoneId.Head];
+			PlayerHit ph;
+			Vec3 from = headPos + new Vec3(0, 0, 4f);
+			Check(Hitboxes.RaycastPlayerPose(from, new Vec3(0, 0, -1f), Vec3.Zero, 0f, 20f, HumanoidPoseInput.Standing, out ph, 1.75f) && ph.Kind == HitboxKind.Head, "pose raycast hits standing head");
+			Check(!Hitboxes.RaycastPlayerPose(from, new Vec3(0, 0, -1f), Vec3.Zero, 0f, 20f, crouch, out ph, 1.75f), "crouched target dodges standing headshot ray");
+
+			// Finger LOD target reachable at close range
+			Vec3 handR = standBones[(int)HumanoidBoneId.HandR];
+			Vec3 fingerTip = handR + new Vec3(0.014f, 0.008f, 0.085f);
+			Check(Hitboxes.RaycastPlayerPose(fingerTip + new Vec3(0.5f, 0, 0), new Vec3(-1f, 0, 0), Vec3.Zero, 0f, 5f, closePose, out ph, 1.75f) && ph.Kind == HitboxKind.ArmRight && Math.Abs(ph.Multiplier - 0.50f) < 1e-4f, "close-range finger LOD hit");
 		}
 	}
 }

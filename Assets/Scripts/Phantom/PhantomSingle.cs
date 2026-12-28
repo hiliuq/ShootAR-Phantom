@@ -30,7 +30,7 @@ namespace ShootAR.Phantom
 
 		private HoldButton fireHold;
 		private Text healthText, ammoText, weaponName, weaponClass, scoreText, roundText, reloadLabel, banner, hint, fpsText, weaponTrait;
-		private Text statusText, bossLabel, comboText;
+		private Text statusText, bossLabel, comboText, coinText;
 		private Image healthFill, reloadFill, weaponIcon, hitFlash, bossFill;
 		private RectTransform reloadBarRoot, reloadBtnRoot, bossRoot;
 		private float bannerUntil;
@@ -47,6 +47,7 @@ namespace ShootAR.Phantom
 		private float lastKillAt = -10f;
 		private string comboMsg = "";
 		private float comboUntil;
+		private float coinPopAt = -10f;
 		private const int HealthMax = 6;
 		private float fpsAccum; private int fpsFrames;
 
@@ -140,6 +141,7 @@ namespace ShootAR.Phantom
 			solo.OnKill = HandleSoloKill;
 			solo.OnPlayerDamage = HandlePlayerDamage;
 			solo.OnWaveStart = HandleWaveStart;
+			solo.OnCoinsEarned = HandleCoinsEarned;
 			solo.OnAllWavesCleared = HandleAllWavesCleared;
 			Transform camT = cam != null ? cam.transform : null;
 			if (weapon != null) {
@@ -182,7 +184,7 @@ namespace ShootAR.Phantom
 			float now = Time.unscaledTime;
 			if (now - lastKillAt <= 3.5f) killCombo++; else killCombo = 1;
 			lastKillAt = now;
-			string name = KindLabel(kind);
+			string name = SoloDirector.KindLabel(kind);
 			if (kind == DroneArchetype.BossQueen) {
 				ShowBanner("HẠ BOSS DRONE QUEEN  ·  +" + pts + " ĐIỂM");
 				comboMsg = "BOSS HẠ GỤC!  +500 ĐIỂM";
@@ -194,6 +196,11 @@ namespace ShootAR.Phantom
 				comboUntil = now + 1.8f;
 			}
 			hitFlashAt = now + 10f;
+		}
+
+		private void HandleCoinsEarned(int coins, string reason) {
+			coinPopAt = Time.unscaledTime;
+			if (coinText != null) coinText.text = "+" + coins + " XU  ·  " + reason;
 		}
 
 		private void HandlePlayerDamage(float amount, Vector3 from) {
@@ -222,23 +229,13 @@ namespace ShootAR.Phantom
 			if (gs != null) gs.RoundWon = true;
 		}
 
-		private static string KindLabel(DroneArchetype k) {
-			switch (k) {
-				case DroneArchetype.Shield: return "KHIÊN";
-				case DroneArchetype.Bomber: return "BOMBER";
-				case DroneArchetype.Sniper: return "BẮN TỈA";
-				case DroneArchetype.Swarm: return "SWARM";
-				case DroneArchetype.BossQueen: return "BOSS QUEEN";
-				default: return "SCOUT";
-			}
-		}
 
 		// ==================================================================
 		// HUD construction
 		// ==================================================================
 		private void BuildHud() {
 			// Fullscreen red damage vignette.
-			hitFlash = PhantomUI.StretchImg(hud, "HitFlash", PhantomTheme.Solid, new Color(0.85f, 0.08f, 0.06f, 0f));
+			hitFlash = PhantomUI.StretchImg(hud, "HitFlash", PhantomTheme.Solid, PhantomTheme.WithAlpha(PhantomTheme.PhBad, 0f));
 			hitFlash.raycastTarget = false;
 
 			// Crosshair
@@ -341,11 +338,14 @@ namespace ShootAR.Phantom
 			PhantomUI.Place((RectTransform)swapBtn.transform, 1, 0, -282, 146, 196, 86);
 
 			// ---- Bottom-left: hint + combat feed ----
-			hint = PhantomUI.Label(hud, "Hint", "NGẮM ĐIỆN THOẠI  ·  CHẠM ĐỂ BẮN  ·  GIỮ ĐỂ BẮN TỰ ĐỘNG  ·  HẠ HẾT 10 WAVE", 19, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
+			hint = PhantomUI.Label(hud, "Hint", "NGẮM ĐIỆN THOẠI  ·  CHẠM ĐỂ BẮN  ·  GIỮ ĐỂ BẮN TỰ ĐỘNG  ·  HẠ DRONE & WAVE ĐỂ KIẾM XU", 19, PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.9f), PhantomTheme.Mono, TextAnchor.LowerLeft);
 			PhantomUI.Place(hint.rectTransform, 0, 0, 40, 40, 1100, 28);
 			comboText = PhantomUI.Label(hud, "Combo", "", 26, PhantomTheme.Yellow, PhantomTheme.Title, TextAnchor.LowerLeft);
 			PhantomUI.Place(comboText.rectTransform, 0, 0, 40, 84, 1000, 34);
 			comboText.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
+			coinText = PhantomUI.Label(hud, "CoinEarned", "", 24, PhantomTheme.WithAlpha(PhantomTheme.PhWarn, 0f), PhantomTheme.Title, TextAnchor.LowerLeft);
+			PhantomUI.Place(coinText.rectTransform, 0, 0, 40, 116, 1000, 32);
+			coinText.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
 
 			// Banner
 			banner = PhantomUI.Label(hud, "Banner", "", 54, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
@@ -412,7 +412,7 @@ namespace ShootAR.Phantom
 				float t = 1f - (now - hitFlashAt) / 0.45f;
 				float a = t > 0f ? Mathf.Clamp01(t) * 0.42f : 0f;
 				if (hp <= 1 && !defeatReached && solo != null) a = Mathf.Max(a, 0.10f + 0.05f * Mathf.Sin(now * 6f));
-				hitFlash.color = new Color(0.85f, 0.08f, 0.06f, a);
+				hitFlash.color = PhantomTheme.WithAlpha(PhantomTheme.PhBad, a);
 			}
 
 			// Top
@@ -471,6 +471,13 @@ namespace ShootAR.Phantom
 			}
 			else { reloadLabel.text = "SẴN SÀNG"; reloadLabel.color = PhantomTheme.Green; }
 
+			// Coin reward popup (solo only)
+			if (coinText != null) {
+				float ct = 1f - (now - coinPopAt) / 3.2f;
+				if (ct > 0f) coinText.color = PhantomTheme.WithAlpha(PhantomTheme.PhWarn, Mathf.Clamp01(ct));
+				else if (coinText.text.Length > 0) { coinText.text = ""; coinText.color = PhantomTheme.WithAlpha(PhantomTheme.PhWarn, 0f); }
+			}
+
 			// FPS
 			if (PhantomSettings.ShowFps) {
 				fpsAccum += dt; fpsFrames++;
@@ -503,7 +510,7 @@ namespace ShootAR.Phantom
 		private RectTransform DimBackdrop(string name) {
 			PhantomUI.DestroyChildren(overlay);
 			overlayOpen = true;
-			var bg = PhantomUI.StretchImg(overlay, name, PhantomTheme.Solid, new Color(0.02f, 0.02f, 0.03f, 0.82f), true);
+			var bg = PhantomUI.StretchImg(overlay, name, PhantomTheme.Solid, new Color(0.027f, 0.027f, 0.031f, 0.84f), true);
 			return (RectTransform)bg.transform;
 		}
 
@@ -559,11 +566,11 @@ namespace ShootAR.Phantom
 			int waveReached = solo != null ? solo.Wave : Mathf.Max(1, gs.Level);
 			int kills = solo != null ? solo.TotalKills : 0;
 			int shownXp = (win ? 180 : 58) + kills * 5;
-			int shownCoins = win ? 120 : 30;
+			int shownCoins = (solo != null ? solo.SessionCoins : 0) + (win ? 120 : 30);
 			var stats = PhantomUI.Label(card, "Stats",
 				(win ? "Bầy drone và Boss Drone Queen đã bị loại bỏ. Lõi Phantom an toàn." : "Bạn đã trụ tới wave " + waveReached + ". Hãy thử lại với nâng cấp vũ khí mới.") + "\n\n" +
 				"WAVE ĐẠT  " + waveReached.ToString("00") + " / " + SoloDirector.FinalWave + "     HẠ GỤC  " + kills + "     ĐIỂM  " + (score != null ? score.Score : 0) + "\n" +
-				"THƯỞNG  +" + shownXp + " XP  ·  +" + shownCoins + " XU     CẤP HIỆN TẠI  " + ProgressionStore.Level,
+				"THƯỞNG  +" + shownXp + " XP  ·  +" + shownCoins + " XU (CẢ TRẬN)     CẤP HIỆN TẠI  " + ProgressionStore.Level,
 				24, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperCenter, true);
 			PhantomUI.Place(stats.rectTransform, 0.5f, 1, 0, -190, 820, 170);
 			var again = PhantomUI.Button(card, "Continue", win ? "CHƠI LẠI TỪ WAVE 01   ▸" : "TRIỂN KHAI LẠI   ▸", win ? ButtonKind.Primary : ButtonKind.Danger, delegate {
@@ -608,12 +615,12 @@ namespace ShootAR.Phantom
 				bool sel = ww.Id == current;
 				bool unlocked = ProgressionStore.IsWeaponUnlocked(ww.Id);
 				int upLv = ProgressionStore.WeaponUpgradeLevel(ww.Id);
-				var row = PhantomUI.Panel(scroll.Content, "W_" + ww.Id, sel ? PhantomTheme.Hex("1B1D22") : PhantomTheme.Hex("101014"), sel ? PhantomTheme.Cyan : (unlocked ? PhantomTheme.SurfaceLine : PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.3f)), true, 2f);
+				var row = PhantomUI.Panel(scroll.Content, "W_" + ww.Id, sel ? PhantomTheme.PhSurface5 : PhantomTheme.PhSurface1, sel ? PhantomTheme.Cyan : (unlocked ? PhantomTheme.SurfaceLine : PhantomTheme.WithAlpha(PhantomTheme.Dim, 0.3f)), true, 2f);
 				PhantomUI.Layout(row.gameObject, 92, 92);
 				var ic = PhantomUI.Img(row, "Icon", PhantomTheme.WeaponSprite(ww.Id), unlocked ? Color.white : new Color(1f, 1f, 1f, 0.3f));
 				PhantomUI.Place(ic.rectTransform, 0, 0.5f, 14, 0, 72, 72);
 				ic.preserveAspect = true;
-				var wn = PhantomUI.Label(row, "N", ww.Name + (upLv > 0 ? "  <color=#38E0F8>+" + upLv + "</color>" : ""), 27, unlocked ? PhantomTheme.Text : PhantomTheme.Faint, PhantomTheme.Bold, TextAnchor.LowerLeft);
+				var wn = PhantomUI.Label(row, "N", ww.Name + (upLv > 0 ? "  <color=#EDEDED>+" + upLv + "</color>" : ""), 27, unlocked ? PhantomTheme.Text : PhantomTheme.Faint, PhantomTheme.Bold, TextAnchor.LowerLeft);
 				PhantomUI.Place(wn.rectTransform, 0, 0.5f, 98, 14, 420, 34);
 				wn.supportRichText = true;
 				var wc = PhantomUI.Label(row, "C", PhantomUI.CategoryLabel(ww.Category) + "  ·  " + PhantomUI.FireModeLabel(ww) + "  ·  " + Mathf.RoundToInt(ProgressionStore.UpgradedFireRate(ww.FireRate, ww.Id) * 60f) + " PHÁT/PHÚT" + (upLv > 0 ? "  ·  NÂNG CẤP " + upLv + "/" + ProgressionStore.MaxUpgradeLevel : ""), 18, PhantomTheme.Dim, PhantomTheme.Mono, TextAnchor.UpperLeft);

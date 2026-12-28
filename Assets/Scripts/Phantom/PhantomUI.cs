@@ -196,13 +196,7 @@ namespace ShootAR.Phantom
 			btn.targetGraphic = fillT != null ? fillT.GetComponent<Image>() : root.GetComponentInChildren<Image>();
 			var text = Label(root, "Label", label, fontSize, fg, PhantomTheme.Bold, TextAnchor.MiddleCenter, false);
 			Stretch(text.rectTransform, 10, 10, 2, 2);
-			// Accent tick on the left for the primary button.
-			if (kind == ButtonKind.Primary) {
-				var tick = Img(root, "Tick", PhantomTheme.Solid, Color.white);
-				tick.rectTransform.anchorMin = new Vector2(0, 0); tick.rectTransform.anchorMax = new Vector2(0, 1);
-				tick.rectTransform.pivot = new Vector2(0, 0.5f);
-				tick.rectTransform.offsetMin = new Vector2(0, 0); tick.rectTransform.offsetMax = new Vector2(8, 0);
-			}
+			// PHANTOM cut-corner buttons carry no extra tick glyph.
 			root.gameObject.AddComponent<PhantomButtonFx>();
 			btn.onClick.AddListener(delegate {
 				PhantomAudio.PlayUi("ui_click");
@@ -213,12 +207,12 @@ namespace ShootAR.Phantom
 
 		public static void ButtonColors(ButtonKind kind, out Color bg, out Color border, out Color fg) {
 			switch (kind) {
-				case ButtonKind.Primary: bg = PhantomTheme.Accent; border = PhantomTheme.AccentSoft; fg = Color.white; break;
-				case ButtonKind.Danger: bg = PhantomTheme.Hex("2A1112"); border = PhantomTheme.Danger; fg = PhantomTheme.Danger; break;
-				case ButtonKind.Cyan: bg = PhantomTheme.Hex("10262B"); border = PhantomTheme.Cyan; fg = PhantomTheme.Cyan; break;
-				case ButtonKind.Success: bg = PhantomTheme.Hex("10261B"); border = PhantomTheme.Green; fg = PhantomTheme.Green; break;
-				case ButtonKind.Ghost: bg = new Color(1f, 1f, 1f, 0.035f); border = PhantomTheme.SurfaceLine; fg = PhantomTheme.Dim; break;
-				default: bg = PhantomTheme.SurfaceRaised; border = PhantomTheme.Hex("3A3A44"); fg = PhantomTheme.Text; break;
+				case ButtonKind.Primary: bg = PhantomTheme.PhAccent; border = PhantomTheme.PhAccent; fg = PhantomTheme.PhAccentInk; break;
+				case ButtonKind.Danger: bg = PhantomTheme.PhDangerFill; border = PhantomTheme.PhDangerFill; fg = Color.white; break;
+				case ButtonKind.Cyan: bg = PhantomTheme.PhSurface4; border = PhantomTheme.PhLine4; fg = PhantomTheme.PhText3; break;
+				case ButtonKind.Success: bg = PhantomTheme.PhSurface4; border = PhantomTheme.PhLine4; fg = PhantomTheme.PhOk; break;
+				case ButtonKind.Ghost: bg = new Color(1f, 1f, 1f, 0.015f); border = PhantomTheme.PhLine2; fg = PhantomTheme.PhText4; break;
+				default: bg = PhantomTheme.PhSurface4; border = PhantomTheme.PhLine4; fg = PhantomTheme.PhText2; break;
 			}
 		}
 
@@ -231,7 +225,10 @@ namespace ShootAR.Phantom
 		public static void SetButtonEnabled(Button btn, bool enabled) {
 			if (btn == null) return;
 			btn.interactable = enabled;
-			if (btn.targetGraphic != null) btn.targetGraphic.color = enabled ? Color.white : new Color(0.5f, 0.5f, 0.5f, 0.75f);
+			Transform b = btn.transform.Find("Border"), f = btn.transform.Find("Fill"), l = btn.transform.Find("Label");
+			if (b != null) b.GetComponent<Image>().color = enabled ? PhantomTheme.PhLine4 : PhantomTheme.PhLine3;
+			if (f != null) f.GetComponent<Image>().color = enabled ? PhantomTheme.PhSurface4 : PhantomTheme.PhSurface4;
+			if (l != null) l.GetComponent<Text>().color = enabled ? PhantomTheme.PhText2 : PhantomTheme.PhText8;
 		}
 
 		public static void SetButtonLabel(Button btn, string text) {
@@ -251,7 +248,7 @@ namespace ShootAR.Phantom
 
 		// ---- Inputs ----
 		public static InputField Input(Transform parent, string name, string value, string placeholder, int fontSize = 24) {
-			var root = Panel(parent, name, PhantomTheme.Hex("0D0D10"), PhantomTheme.SurfaceLine, false, 2f);
+			var root = Panel(parent, name, PhantomTheme.PhSurface1, PhantomTheme.PhLine3, false, 2f);
 			var textRt = Rect(root, "Text");
 			Stretch(textRt, 18, 18, 4, 4);
 			var text = textRt.gameObject.AddComponent<Text>();
@@ -266,25 +263,25 @@ namespace ShootAR.Phantom
 			var field = root.gameObject.AddComponent<InputField>();
 			Transform fillT = root.Find("Fill");
 			field.textComponent = text; field.placeholder = ph; field.text = value ?? ""; field.targetGraphic = fillT != null ? fillT.GetComponent<Image>() : root.GetComponentInChildren<Image>();
-			field.characterLimit = 32; field.customCaretColor = true; field.caretColor = PhantomTheme.AccentSoft; field.selectionColor = PhantomTheme.WithAlpha(PhantomTheme.Accent, 0.45f);
+			field.characterLimit = 32; field.customCaretColor = true; field.caretColor = PhantomTheme.PhText2; field.selectionColor = PhantomTheme.WithAlpha(PhantomTheme.PhAccent, 0.35f);
 			return field;
 		}
 
 		public static Slider Slider(Transform parent, string name, float min, float max, float value, Action<float> onChange) {
 			var root = Rect(parent, name);
-			var bg = Img(root, "Track", PhantomTheme.Solid, PhantomTheme.Hex("2A2A32"), true);
+			var bg = Img(root, "Track", PhantomTheme.Solid, PhantomTheme.PhLine2, true);
 			bg.rectTransform.anchorMin = new Vector2(0, 0.5f); bg.rectTransform.anchorMax = new Vector2(1, 0.5f);
 			bg.rectTransform.offsetMin = new Vector2(0, -5); bg.rectTransform.offsetMax = new Vector2(0, 5);
 			var fillArea = Rect(root, "FillArea");
 			fillArea.anchorMin = new Vector2(0, 0.5f); fillArea.anchorMax = new Vector2(1, 0.5f);
 			fillArea.offsetMin = new Vector2(0, -5); fillArea.offsetMax = new Vector2(0, 5);
-			var fill = Img(fillArea, "Fill", PhantomTheme.Solid, PhantomTheme.Accent, true);
+			var fill = Img(fillArea, "Fill", PhantomTheme.Solid, PhantomTheme.PhAccent, true);
 			fill.rectTransform.anchorMin = Vector2.zero; fill.rectTransform.anchorMax = Vector2.one;
 			fill.rectTransform.offsetMin = Vector2.zero; fill.rectTransform.offsetMax = Vector2.zero;
 			fill.rectTransform.pivot = new Vector2(0.5f, 0.5f);
 			var handleArea = Rect(root, "HandleArea");
 			Stretch(handleArea, 12, 12, 0, 0);
-			var handle = Img(handleArea, "Handle", PhantomTheme.CutSmall, PhantomTheme.Text, true);
+			var handle = Img(handleArea, "Handle", PhantomTheme.CutSmall, PhantomTheme.PhText2, true);
 			handle.rectTransform.sizeDelta = new Vector2(28, 40);
 			var s = root.gameObject.AddComponent<Slider>();
 			s.fillRect = fill.rectTransform; s.handleRect = handle.rectTransform; s.targetGraphic = handle;
@@ -313,7 +310,7 @@ namespace ShootAR.Phantom
 
 		// ---- Bars ----
 		public static RectTransform Bar(Transform parent, string name, Color fillColor, out Image fillImage) {
-			var root = Panel(parent, name, PhantomTheme.Hex("0E0E12"), PhantomTheme.SurfaceLine, true, 2f);
+			var root = Panel(parent, name, PhantomTheme.PhSurface3, PhantomTheme.PhLine3, true, 2f);
 			fillImage = Img(root, "Fill", PhantomTheme.Solid, fillColor);
 			var frt = fillImage.rectTransform;
 			frt.anchorMin = new Vector2(0, 0); frt.anchorMax = new Vector2(1, 1);
