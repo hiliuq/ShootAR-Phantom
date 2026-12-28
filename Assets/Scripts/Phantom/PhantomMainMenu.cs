@@ -1397,11 +1397,14 @@ namespace ShootAR.Phantom
 			PhantomUI.Place((RectTransform)tLow.transform, 0, 1, 664, -62, 340, 62);
 			var tFps = PhantomUI.ToggleButton(card, "ShowFps", "BỘ ĐẾM FPS", PhantomSettings.ShowFps, delegate(bool v) { PhantomSettings.ShowFps = v; }, 340, 62);
 			PhantomUI.Place((RectTransform)tFps.transform, 0, 1, 664, -138, 340, 62);
+			var tHz = PhantomUI.ToggleButton(card, "HighRefresh", "MÀN 120HZ (TỰ ĐỘNG)", PhantomSettings.HighRefresh, delegate(bool v) { PhantomSettings.HighRefresh = v; ApplyQuality(); }, 340, 62);
+			PhantomUI.Place((RectTransform)tHz.transform, 0, 1, 664, -214, 340, 62);
 			var perf = PhantomUI.Label(card, "PerfInfo",
 				"<color=#EDEDED>CHƠI MỘT NGƯỜI</color> dùng camera trực tiếp + con quay hồi chuyển. Giữ hoặc chạm nút bắn để nhả đạn.\n\n" +
-				"<color=#EDEDED>CHẾ ĐỘ MÁY YẾU</color> giới hạn mẫu LAN còn 8 Hz, giảm hạt hiệu ứng và tắt rung mô hình súng góc nhìn thứ nhất / hình nòng. Bật trên máy cũ.",
+				"<color=#EDEDED>CHẾ ĐỘ MÁY YẾU</color> giới hạn mẫu LAN còn 8 Hz, giảm hạt hiệu ứng và tắt rung mô hình súng góc nhìn thứ nhất / hình nòng. Bật trên máy cũ.\n\n" +
+				"MÀN 120HZ: tự chạy tới 120 FPS khi màn hình hỗ trợ (hiện tại " + (PhantomSettings.DisplayHz > 0 ? PhantomSettings.DisplayHz + " Hz" : "chưa rõ") + "), máy yếu vẫn khóa 30 FPS.",
 				21, PhantomTheme.Dim, PhantomTheme.Body, TextAnchor.UpperLeft, true);
-			PhantomUI.Place(perf.rectTransform, 0, 1, 664, -226, 520, 220);
+			PhantomUI.Place(perf.rectTransform, 0, 1, 664, -290, 520, 190);
 
 			SectionLabel(card, "THIẾT BỊ", 620, 500);
 			var about = PhantomUI.Label(card, "About",
@@ -1448,8 +1451,7 @@ namespace ShootAR.Phantom
 
 		public static void ApplyQuality() {
 			bool low = PhantomSettings.LowEnd;
-			QualitySettings.vSyncCount = low ? 0 : 1;
-			Application.targetFrameRate = low ? 30 : 60;
+			PhantomSettings.ApplyFrameRate();
 			// Cap the shadow distance / pixel lights lightly if present.
 			try { QualitySettings.shadowDistance = low ? 0f : 30f; } catch (Exception) { }
 		}

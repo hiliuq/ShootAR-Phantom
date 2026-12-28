@@ -163,9 +163,7 @@ namespace ShootAR.Phantom
 		}
 
 		private static void ApplyQuality() {
-			bool low = PhantomSettings.LowEnd;
-			Application.targetFrameRate = low ? 30 : 60;
-			QualitySettings.vSyncCount = low ? 0 : 1;
+			PhantomSettings.ApplyFrameRate();
 		}
 
 		// ==================================================================

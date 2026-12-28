@@ -55,6 +55,7 @@ namespace ShootAR.Phantom
 		private bool feedDirty = true;
 
 		private bool overlayBlocksPlay { get { return pauseOpen || pickerOpen || resultOpen; } }
+		private readonly List<PlayerTarget> reticleTargets = new List<PlayerTarget>();
 
 		// ==================================================================
 		// HUD construction
@@ -551,12 +552,13 @@ namespace ShootAR.Phantom
 			// Soft reticle target detection (non-ARCore aiming aid).
 			reticleOnTarget = false;
 			if (alive && camT != null && lan.PlayerCount > 1) {
-				var tgts = new List<PlayerTarget>();
+				reticleTargets.Clear();
 				foreach (var op in lan.Players) {
 					if (op.Id == lan.SelfId || !op.Alive) continue;
 					if ((lan.Mode == "tdm" || lan.Mode == "ctf" || lan.Mode == "infection") && !lan.FriendlyFire && self != null && op.Team == self.Team) continue;
-					tgts.Add(new PlayerTarget { PlayerId = op.Id, Pos = new Vec3(op.Pos.x, op.Pos.y, op.Pos.z), YawDeg = op.Yaw, Height = op.Height });
+					reticleTargets.Add(new PlayerTarget { PlayerId = op.Id, Pos = new Vec3(op.Pos.x, op.Pos.y, op.Pos.z), YawDeg = op.Yaw, Height = op.Height });
 				}
+				var tgts = reticleTargets;
 				TargetHit th;
 				Vec3 rOrig = new Vec3(camT.position.x, camT.position.y, camT.position.z);
 				Vec3 rDir = new Vec3(camT.forward.x, camT.forward.y, camT.forward.z);

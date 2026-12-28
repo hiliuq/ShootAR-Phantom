@@ -250,9 +250,10 @@ namespace ShootAR.Phantom
 				if (!devices[i].isFrontFacing) { picked = devices[i].name; break; }
 			}
 			bool lowRes = PhantomSettings.LowEnd || (lan != null && lan.LowEnd);
+			int camFps = (!lowRes && PhantomSettings.HighRefresh && PhantomSettings.DisplayHz >= 89) ? 60 : 30;
 			arCamTex = lowRes
 				? new WebCamTexture(picked, 640, 480, 24)
-				: new WebCamTexture(picked, 1280, 720, 30);
+				: new WebCamTexture(picked, 1280, 720, camFps);
 			arCamTex.Play();
 			if (arCamImage != null) {
 				arCamImage.texture = arCamTex;
@@ -493,12 +494,13 @@ namespace ShootAR.Phantom
 		// Colour-vest / motion aim assist (samples AR camera without ARCore)
 		// ==================================================================
 		private void UpdateAimAssist() {
+			if (overlayBlocksPlay) { motionAssist = 0f; vestAssist = 0f; camSamplesReady = false; return; }
 			if (!PhantomSettings.AimAssist || arCamTex == null || !arCamTex.isPlaying || arCamTex.width <= 16 || arCamTex.height <= 16) {
 				motionAssist = 0f; vestAssist = 0f; camSamplesReady = false; return;
 			}
 			float now = Time.unscaledTime;
 			if (now < camSampleAt) return;
-			camSampleAt = now + (PhantomSettings.LowEnd ? 0.34f : 0.20f);
+			camSampleAt = now + (PhantomSettings.LowEnd ? 0.40f : 0.30f);
 			Color32[] px;
 			try { px = arCamTex.GetPixels32(); }
 			catch (System.Exception) { return; }
@@ -1240,8 +1242,7 @@ namespace ShootAR.Phantom
 
 		private void ApplyQualitySettings() {
 			bool low = PhantomSettings.LowEnd;
-			Application.targetFrameRate = low ? 30 : 60;
-			QualitySettings.vSyncCount = low ? 0 : 1;
+			PhantomSettings.ApplyFrameRate();
 			if (cam != null) cam.allowMSAA = !low;
 			if (vm != null) vm.SetLowEnd(low);
 		}

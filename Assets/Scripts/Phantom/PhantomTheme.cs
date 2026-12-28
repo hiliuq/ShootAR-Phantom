@@ -277,6 +277,43 @@ namespace ShootAR.Phantom
 			get { return PlayerPrefs.GetString("phantom.lasthost", "127.0.0.1"); }
 			set { PlayerPrefs.SetString("phantom.lasthost", value ?? "127.0.0.1"); }
 		}
+		public static bool HighRefresh {
+			get { return PlayerPrefs.GetInt("phantom.highrefresh", 1) == 1; }
+			set { PlayerPrefs.SetInt("phantom.highrefresh", value ? 1 : 0); }
+		}
+
+		private static int displayHz = -1;
+		/// <summary>Current display refresh rate in Hz (0 when unknown).</summary>
+		public static int DisplayHz {
+			get {
+				if (displayHz < 0) {
+					displayHz = 0;
+					try {
+						float v = Screen.currentResolution.refreshRateRatio.value;
+						if (v > 0f) displayHz = Mathf.RoundToInt(v);
+					} catch (System.Exception) { }
+				}
+				return displayHz;
+			}
+		}
+
+		/// <summary>Central frame-rate policy: LowEnd 30, else 60, or up to 120 on high-refresh panels.</summary>
+		public static void ApplyFrameRate() {
+			if (LowEnd) {
+				QualitySettings.vSyncCount = 0;
+				Application.targetFrameRate = 30;
+				return;
+			}
+			int hz = DisplayHz;
+			if (HighRefresh && hz >= 89) {
+				QualitySettings.vSyncCount = 0;
+				Application.targetFrameRate = Mathf.Min(120, hz);
+				return;
+			}
+			QualitySettings.vSyncCount = 1;
+			Application.targetFrameRate = 60;
+		}
+
 		public static string LastWeapon {
 			get { return PlayerPrefs.GetString("phantom.lastweapon", "standard_pistol"); }
 			set { PlayerPrefs.SetString("phantom.lastweapon", value ?? "standard_pistol"); }

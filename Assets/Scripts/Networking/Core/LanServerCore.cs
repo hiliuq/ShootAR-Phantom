@@ -540,7 +540,7 @@ namespace ShootAR.Net
 			obstacles.Clear();
 			nextAmmoBoxId = 1;
 			for (int b = 0; b < MaxAmmoBoxes; b++)
-				SpawnAmmoBox(now, false, b < InitialSupplyKinds.Length ? InitialSupplyKinds[b] : null);
+				SpawnAmmoBox(now, false, b < InitialSupplyKinds.Length ? InitialSupplyKinds[b] : "ammo");
 			nextAmmoBoxSpawnAt = now + AmmoBoxRespawnSec;
 			ResetFlags();
 			RemoveBots();
