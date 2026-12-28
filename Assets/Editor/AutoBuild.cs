@@ -83,6 +83,12 @@ public static class AutoBuild
 #endif
 		Debug.Log("[AutoBuild] Scripting backend: Mono2x");
 
+		// Ship both 32-bit (armeabi-v7a) and 64-bit (arm64-v8a) native libraries in one universal APK.
+#if UNITY_2021_2_OR_NEWER
+		PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARMv7 | AndroidArchitecture.ARM64;
+#endif
+		Debug.Log("[AutoBuild] Architectures: " + PlayerSettings.Android.targetArchitectures.ToString());
+
 		// Android 7.0+ (API 24). Cast keeps this compiling on older enum definitions.
 		PlayerSettings.Android.minSdkVersion = (AndroidSdkVersions)24;
 #if UNITY_2023_1_OR_NEWER
