@@ -772,9 +772,9 @@ namespace ShootAR.Tests
 				boxPos.Add(ReadPos(bd, "pos"));
 				boxIds.Add(Json.GetString(bd, "id"));
 			}
-			int uavCount = 0; foreach (var k in kinds) if (k == "uav") uavCount++;
-			Check(kinds.Contains("ammo") && kinds.Contains("medkit") && kinds.Contains("shield") && uavCount == 1,
-				"initial supplies cover ammo/medkit/shield with exactly one uav");
+			int uavCount = 0, flashCount = 0; foreach (var k in kinds) { if (k == "uav") uavCount++; if (k == "flash") flashCount++; }
+			Check(kinds.Contains("ammo") && kinds.Contains("medkit") && kinds.Contains("shield") && uavCount == 1 && flashCount == 1,
+				"initial supplies cover ammo/medkit/shield with exactly one uav and one flash");
 			Check(LanServerCore.AmmoBoxPickupRadius > 1.5f && LanServerCore.AmmoBoxPickupRadius < 1.7f &&
 				LanServerCore.PickupButtonRadius > 3.4f && LanServerCore.PickupButtonRadius < 3.6f,
 				"auto radius 1.6m, button radius 3.5m");
@@ -847,15 +847,24 @@ namespace ShootAR.Tests
 
 			// Walk inside the auto radius of the UAV box -> radar pulse.
 			sup.Clear();
-			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[3], 1.46f));
+			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[4], 1.46f));
 			var col3 = sup.Last(2, NetProtocol.AmmoBoxCollected);
 			Check(col3 != null && Json.GetString(col3.Payload, "kind") == "uav" && Json.GetInt(col3.Payload, "added") == 5,
 				"uav box auto-picked and grants 5s radar pulse");
 
 			// Remaining box (far, 4.4m): button pickup rejected.
 			sup.Clear();
-			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[4]));
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[3]));
 			Check(sup.Last(2, NetProtocol.AmmoBoxCollected) == null, "far pickup request rejected");
+
+			// Flash box (index 3): button pickup at 3.0m grants one stun charge.
+			sup.Clear();
+			cur = MovePlayer(sup, 2, cur, TowardCenter(boxPos[3], 3.0f));
+			sup.Clear();
+			sup.Send(2, NetProtocol.PickupRequest, Json.Obj("id", boxIds[3]));
+			var colF = sup.Last(2, NetProtocol.AmmoBoxCollected);
+			Check(colF != null && Json.GetString(colF.Payload, "kind") == "flash" && Json.GetInt(colF.Payload, "added") == 1,
+				"flash box collected by button grants +1 stun charge");
 
 			// Respawn timer: one new supply box spawns after AmmoBoxRespawnSec (10s).
 			sup.Now += 10.5;

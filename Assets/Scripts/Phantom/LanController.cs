@@ -85,6 +85,8 @@ namespace ShootAR.Phantom
 		public readonly Dictionary<string, string> AmmoBoxKinds = new Dictionary<string, string>();
 		public float UavEndTime;
 		public string LastPickupToast = "";
+		public Vector3 FlashBangPos;
+		public int FlashBangSeq;
 		public float LastPickupToastAt;
 		public string LastElimSummary = "";
 		public float LastElimAt;
@@ -298,6 +300,7 @@ namespace ShootAR.Phantom
 		}
 		public void SendReload() { Send(NetProtocol.ReloadRequest, Json.Obj()); }
 		public void SendPickup(string boxId) { Send(NetProtocol.PickupRequest, Json.Obj("id", boxId ?? "")); }
+		public void SendFlashBang(Vector3 pos) { Send(NetProtocol.FlashBang, Json.Obj("pos", Arr3(pos))); }
 
 		/// <summary>Leave the current room (stops server if hosting) and go back to idle.</summary>
 		public void Leave() {
@@ -510,8 +513,16 @@ namespace ShootAR.Phantom
 							}
 							else if (bkind == "shield") LastPickupToast = "ĐÃ NHẶT KHIÊN +" + added;
 							else if (bkind == "medkit") LastPickupToast = "ĐÃ HỒI MÁU +" + added;
+							else if (bkind == "flash") LastPickupToast = "NHẶT ĐẠN CHOÁNG +" + added + " — DÙNG NÚT CHOÁNG";
 							else LastPickupToast = "ĐÃ NHẶT ĐẠN +" + added;
 							LastPickupToastAt = Time.unscaledTime;
+						}
+					} break;
+					case NetProtocol.FlashBang: {
+						Vector3 fp;
+						if (TryVec3(p.ContainsKey("pos") ? p["pos"] : null, out fp)) {
+							FlashBangPos = fp;
+							FlashBangSeq++;
 						}
 					} break;
 					case NetProtocol.ShotResult: OnNet?.Invoke(m.Type, m); return; // high-frequency: skip OnChanged

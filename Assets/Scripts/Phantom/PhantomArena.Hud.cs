@@ -190,24 +190,15 @@ namespace ShootAR.Phantom
 			HitLine("H3", 12f, -12f, -45f);
 
 			// Virtual joystick REMOVED: player moves strictly by real-world walking (PDR steps + gyro).
-			// Bottom-left holds Combat Gadgets (Frag, Flashbang, Smoke).
-			fragBtn = PhantomUI.Button(hud, "FragBtn", "LỰU ĐẠN", ButtonKind.Primary, delegate {
-				if (gadgets != null && camT != null && gadgets.TryThrow(GadgetKind.Frag, camT.position, camT.forward, world))
-					ShowToast("ĐÃ NÉM LỰU ĐẠN!");
-			}, 18);
-			PhantomUI.Place((RectTransform)fragBtn.transform, 0f, 0f, 22f, 52f, 136f, 64f);
-
-			flashBtn = PhantomUI.Button(hud, "FlashBtn", "FLASH", ButtonKind.Cyan, delegate {
-				if (gadgets != null && camT != null && gadgets.TryThrow(GadgetKind.Flash, camT.position, camT.forward, world))
-					ShowToast("ĐÃ NÉM FLASHBANG!");
-			}, 18);
-			PhantomUI.Place((RectTransform)flashBtn.transform, 0f, 0f, 166f, 52f, 118f, 64f);
-
-			smokeBtn = PhantomUI.Button(hud, "SmokeBtn", "KHÓI", ButtonKind.Secondary, delegate {
-				if (gadgets != null && camT != null && gadgets.TryThrow(GadgetKind.Smoke, camT.position, camT.forward, world))
-					ShowToast("ĐÃ THẢ KHÓI!");
-			}, 18);
-			PhantomUI.Place((RectTransform)smokeBtn.transform, 0f, 0f, 292f, 52f, 112f, 64f);
+			// Bottom-left holds the stun grenade only (Frag/Smoke removed). Charges come from map pickups.
+			flashBtn = PhantomUI.Button(hud, "FlashBtn", "CHOÁNG ×0", ButtonKind.Primary, delegate {
+				if (gadgets != null && camT != null) {
+					if (gadgets.FlashCharges <= 0) { ShowToast("KHÔNG CÓ ĐẠN CHOÁNG — NHẶT TRÊN BẢN ĐỒ"); return; }
+					if (gadgets.TryThrow(GadgetKind.Flash, camT.position, camT.forward, world))
+						ShowToast("ĐÃ NÉM ĐẠN CHOÁNG!");
+				}
+			}, 20);
+			PhantomUI.Place((RectTransform)flashBtn.transform, 0f, 0f, 22f, 52f, 190f, 64f);
 
 			zoomBtn = PhantomUI.Button(hud, "ZoomBtn", "1X", ButtonKind.Secondary, delegate {
 				zoomLevel = zoomLevel == 1 ? 2 : (zoomLevel == 2 ? 4 : 1);
@@ -487,20 +478,10 @@ namespace ShootAR.Phantom
 				float fa = gadgets.FlashAlpha;
 				flashImg.color = new Color(1f, 1f, 1f, fa);
 			}
-			if (fragBtn != null && gadgets != null) {
-				float cd = gadgets.CooldownRemaining(GadgetKind.Frag);
-				fragBtn.interactable = alive && cd <= 0f;
-				PhantomUI.SetButtonLabel(fragBtn, cd > 0f ? "LỰU " + Mathf.CeilToInt(cd) + "s" : "LỰU ĐẠN");
-			}
 			if (flashBtn != null && gadgets != null) {
 				float cd = gadgets.CooldownRemaining(GadgetKind.Flash);
-				flashBtn.interactable = alive && cd <= 0f;
-				PhantomUI.SetButtonLabel(flashBtn, cd > 0f ? "FL " + Mathf.CeilToInt(cd) + "s" : "FLASH");
-			}
-			if (smokeBtn != null && gadgets != null) {
-				float cd = gadgets.CooldownRemaining(GadgetKind.Smoke);
-				smokeBtn.interactable = alive && cd <= 0f;
-				PhantomUI.SetButtonLabel(smokeBtn, cd > 0f ? "KH " + Mathf.CeilToInt(cd) + "s" : "KHÓI");
+				flashBtn.interactable = alive && cd <= 0f && gadgets.FlashCharges > 0;
+				PhantomUI.SetButtonLabel(flashBtn, cd > 0f ? "CHOÁNG " + Mathf.CeilToInt(cd) + "s" : "CHOÁNG ×" + gadgets.FlashCharges);
 			}
 
 			// Manual supply pickup button.
@@ -548,6 +529,8 @@ namespace ShootAR.Phantom
 				}
 				else uavText.text = "";
 			}
+
+			if (gadgets != null) { gadgets.LocalPlayerPos = pos; gadgets.HasLocalPos = posInit; }
 
 			// Soft reticle target detection (non-ARCore aiming aid).
 			reticleOnTarget = false;

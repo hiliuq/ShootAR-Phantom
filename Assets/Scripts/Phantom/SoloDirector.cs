@@ -52,6 +52,8 @@ namespace ShootAR.Phantom
 			public float shootAt;
 			public float shootInterval;
 			public float radius;
+			public readonly List<Transform> rotors = new List<Transform>();
+			public float stunUntil;
 			public float bobbing;
 		}
 
@@ -196,31 +198,110 @@ namespace ShootAR.Phantom
 
 			Vector3 pos = OrbitPoint(SpawnCenter(), angle, radius, y);
 			GameObject go = null;
+			List<Transform> rotors = null;
 			if (worldRoot != null) {
-				go = GameObject.CreatePrimitive(shape);
+				go = BuildDroneVisual(kind, c, sz, out rotors);
 				go.name = "Drone_" + kind;
-				Collider col = go.GetComponent<Collider>();
-				if (col != null) Destroy(col);
 				go.transform.SetParent(worldRoot, false);
 				go.transform.position = pos;
-				go.transform.localScale = Vector3.one * sz;
-				Renderer r = go.GetComponent<Renderer>();
-				if (r != null) {
-					r.material = PhantomMaterials.Get(c);
-					r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-					r.receiveShadows = false;
-				}
 			}
 
-			float radiusHit = kind == DroneArchetype.BossQueen ? 1.05f : sz * 0.62f + 0.14f;
+			float radiusHit = kind == DroneArchetype.BossQueen ? 1.05f : sz * 0.85f + 0.14f;
 			var d = new DroneUnit {
 				kind = kind, go = go, pos = pos, hp = hp, maxHp = hp, speed = speed,
 				orbitAngle = angle, orbitRadius = radius, height = y, radius = radiusHit,
 				shootAt = Time.unscaledTime + UnityEngine.Random.Range(1.4f, 2.6f),
 				shootInterval = rate, bobbing = UnityEngine.Random.Range(0f, 6.28f)
 			};
+			if (rotors != null) d.rotors.AddRange(rotors);
 			drones.Add(d);
 			return d;
+		}
+
+		private static GameObject DronePart(Transform parent, PrimitiveType type, string name, Vector3 pos, Vector3 euler, Vector3 scale, Color color) {
+			var go = GameObject.CreatePrimitive(type);
+			go.name = name;
+			var col = go.GetComponent<Collider>();
+			if (col != null) Destroy(col);
+			go.transform.SetParent(parent, false);
+			go.transform.localPosition = pos;
+			go.transform.localEulerAngles = euler;
+			go.transform.localScale = scale;
+			var r = go.GetComponent<Renderer>();
+			if (r != null) {
+				r.material = PhantomMaterials.Get(color);
+				r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+				r.receiveShadows = false;
+			}
+			return go;
+		}
+
+		/// <summary>Quadcopter model matching the reference photos: rounded hull, four diagonal arms,
+		/// motors with spinning rotor discs, gimbal camera, landing legs; bomber/boss carry payload.</summary>
+		private GameObject BuildDroneVisual(DroneArchetype kind, Color accent, float sz, out List<Transform> rotors) {
+			rotors = new List<Transform>();
+			var root = new GameObject("DroneBody");
+			Color hull = PhantomTheme.PhSurface5;
+			Color dark = PhantomTheme.PhSurface2;
+			Color metal = PhantomTheme.PhLine4;
+			float s = sz;
+			// Hull (flattened dome shell)
+			DronePart(root.transform, PrimitiveType.Sphere, "Hull", Vector3.zero, Vector3.zero, new Vector3(1.15f * s, 0.52f * s, 1.45f * s), hull);
+			DronePart(root.transform, PrimitiveType.Cube, "Belly", new Vector3(0f, -0.16f * s, 0f), Vector3.zero, new Vector3(0.72f * s, 0.30f * s, 0.95f * s), dark);
+			DronePart(root.transform, PrimitiveType.Cylinder, "TopDome", new Vector3(0f, 0.20f * s, -0.08f * s), Vector3.zero, new Vector3(0.62f * s, 0.22f * s, 0.62f * s), metal);
+			// Accent stripe + eye sensor (kind colour kept subtle on the nose)
+			DronePart(root.transform, PrimitiveType.Cube, "NoseStripe", new Vector3(0f, 0.05f * s, 0.66f * s), Vector3.zero, new Vector3(0.34f * s, 0.10f * s, 0.06f * s), accent);
+			DronePart(root.transform, PrimitiveType.Sphere, "Eye", new Vector3(0f, -0.02f * s, 0.70f * s), Vector3.zero, new Vector3(0.20f * s, 0.20f * s, 0.12f * s), PhantomTheme.PhBad);
+			// Four diagonal arms with motors + rotors
+			float armLen = 1.05f * s;
+			for (int i = 0; i < 4; i++) {
+				float sx = (i == 0 || i == 3) ? 1f : -1f;
+				float szn = (i < 2) ? 1f : -1f;
+				Vector3 motorPos = new Vector3(sx * armLen * 0.78f, 0.10f * s, szn * armLen * 0.78f);
+				var arm = DronePart(root.transform, PrimitiveType.Cylinder, "Arm" + i, motorPos * 0.5f + new Vector3(0f, 0.06f * s, 0f),
+					new Vector3(52f * szn, 0f, -52f * sx), new Vector3(0.10f * s, armLen * 0.62f, 0.10f * s), dark);
+				arm.transform.Rotate(0f, i * 90f, 0f, Space.Self);
+				DronePart(root.transform, PrimitiveType.Cylinder, "Motor" + i, motorPos, Vector3.zero, new Vector3(0.20f * s, 0.16f * s, 0.20f * s), metal);
+				var rotor = DronePart(root.transform, PrimitiveType.Cylinder, "Rotor" + i, motorPos + new Vector3(0f, 0.10f * s, 0f), Vector3.zero,
+					new Vector3(0.92f * s, 0.018f * s, 0.92f * s), PhantomTheme.WithAlpha(PhantomTheme.PhText5, 0.55f));
+				rotors.Add(rotor.transform);
+				DronePart(root.transform, PrimitiveType.Sphere, "MotorCap" + i, motorPos + new Vector3(0f, 0.12f * s, 0f), Vector3.zero, new Vector3(0.14f * s, 0.10f * s, 0.14f * s), dark);
+			}
+			// Gimbal camera under the nose
+			DronePart(root.transform, PrimitiveType.Sphere, "Gimbal", new Vector3(0f, -0.30f * s, 0.34f * s), Vector3.zero, new Vector3(0.26f * s, 0.26f * s, 0.26f * s), dark);
+			DronePart(root.transform, PrimitiveType.Cylinder, "GimbalLens", new Vector3(0f, -0.30f * s, 0.48f * s), new Vector3(90f, 0f, 0f), new Vector3(0.13f * s, 0.06f * s, 0.13f * s), PhantomTheme.PhText2);
+			// Landing legs
+			for (int i = -1; i <= 1; i += 2) {
+				DronePart(root.transform, PrimitiveType.Cylinder, "Leg" + i, new Vector3(i * 0.34f * s, -0.38f * s, 0f), new Vector3(0f, 0f, i * 18f), new Vector3(0.055f * s, 0.42f * s, 0.055f * s), metal);
+				DronePart(root.transform, PrimitiveType.Cube, "Foot" + i, new Vector3(i * 0.46f * s, -0.58f * s, 0f), Vector3.zero, new Vector3(0.10f * s, 0.045f * s, 0.52f * s), dark);
+			}
+			// Antennas
+			DronePart(root.transform, PrimitiveType.Cylinder, "AntennaL", new Vector3(-0.18f * s, 0.42f * s, -0.30f * s), new Vector3(0f, 0f, 14f), new Vector3(0.03f * s, 0.30f * s, 0.03f * s), dark);
+			DronePart(root.transform, PrimitiveType.Cylinder, "AntennaR", new Vector3(0.18f * s, 0.42f * s, -0.30f * s), new Vector3(0f, 0f, -14f), new Vector3(0.03f * s, 0.30f * s, 0.03f * s), dark);
+			if (kind == DroneArchetype.Bomber || kind == DroneArchetype.BossQueen) {
+				// Underslung payload bomblets.
+				DronePart(root.transform, PrimitiveType.Cylinder, "Payload", new Vector3(0f, -0.42f * s, -0.10f * s), new Vector3(90f, 0f, 0f), new Vector3(0.30f * s, 0.55f * s, 0.30f * s), PhantomTheme.PhSurface3);
+				DronePart(root.transform, PrimitiveType.Sphere, "PayloadNose", new Vector3(0f, -0.42f * s, 0.20f * s), Vector3.zero, new Vector3(0.30f * s, 0.30f * s, 0.20f * s), metal);
+			}
+			if (kind == DroneArchetype.BossQueen) {
+				DronePart(root.transform, PrimitiveType.Cylinder, "BossSpine", new Vector3(0f, 0.34f * s, -0.18f * s), new Vector3(90f, 0f, 0f), new Vector3(0.16f * s, 0.60f * s, 0.16f * s), accent);
+				DronePart(root.transform, PrimitiveType.Sphere, "BossCore", new Vector3(0f, 0.10f * s, 0.30f * s), Vector3.zero, new Vector3(0.44f * s, 0.34f * s, 0.30f * s), accent);
+			}
+			if (kind == DroneArchetype.Shield) {
+				DronePart(root.transform, PrimitiveType.Cube, "ShieldPlate", new Vector3(0f, 0f, 0.52f * s), Vector3.zero, new Vector3(0.95f * s, 0.85f * s, 0.07f * s), PhantomTheme.WithAlpha(accent, 0.85f));
+			}
+			if (kind == DroneArchetype.Sniper) {
+				DronePart(root.transform, PrimitiveType.Cylinder, "SniperBarrel", new Vector3(0f, -0.06f * s, 0.80f * s), new Vector3(90f, 0f, 0f), new Vector3(0.07f * s, 0.55f * s, 0.07f * s), dark);
+			}
+			return root;
+		}
+
+		/// <summary>Stun every drone inside radius of a flashbang detonation (solo).</summary>
+		public void StunDronesNear(Vector3 pos, float radius, float duration) {
+			float until = Time.unscaledTime + duration;
+			for (int i = 0; i < drones.Count; i++) {
+				if (Vector3.Distance(drones[i].pos, pos) <= radius) drones[i].stunUntil = until;
+			}
 		}
 
 		private Vector3 SpawnCenter() {
@@ -395,11 +476,15 @@ namespace ShootAR.Phantom
 				d.pos = Vector3.Lerp(d.pos, orbit, Mathf.Clamp01(dt * (d.kind == DroneArchetype.BossQueen ? 2.2f : 4.5f)));
 				if (d.go != null) {
 					d.go.transform.position = d.pos;
-					if (d.kind == DroneArchetype.BossQueen) d.go.transform.Rotate(0f, 40f * dt, 0f, Space.World);
-					else d.go.transform.Rotate(70f * dt, 110f * dt, 35f * dt, Space.World);
+					d.go.transform.rotation = Quaternion.LookRotation(center - d.pos, Vector3.up);
+					bool stunned = now < d.stunUntil;
+					if (!stunned) d.go.transform.Rotate(0f, 20f * dt, 0f, Space.World);
+				}
+				for (int ri = 0; ri < d.rotors.Count; ri++) {
+					if (d.rotors[ri] != null) d.rotors[ri].Rotate(0f, (ri % 2 == 0 ? 1400f : -1400f) * dt, 0f, Space.Self);
 				}
 
-				if (d.shootInterval > 0f && now >= d.shootAt) {
+				if (d.shootInterval > 0f && now >= d.shootAt && now >= d.stunUntil) {
 					Vector3 toPlayer = (playerPos - d.pos);
 					float dist = toPlayer.magnitude;
 					if (dist <= (d.kind == DroneArchetype.Sniper ? 16f : 13f)) {

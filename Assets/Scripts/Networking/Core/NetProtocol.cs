@@ -31,6 +31,7 @@ namespace ShootAR.Net
 		public const string HitConfirmed = "HIT_CONFIRMED";
 		public const string HealthUpdate = "HEALTH_UPDATE";
 		public const string AmmoUpdate = "AMMO_UPDATE";
+		public const string FlashBang = "FLASHBANG";
 		public const string ReloadRequest = "RELOAD_REQUEST";
 		public const string ReloadConfirmed = "RELOAD_CONFIRMED";
 		public const string WeaponChange = "WEAPON_CHANGE";

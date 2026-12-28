@@ -70,6 +70,8 @@ namespace ShootAR.Phantom
 		public string Archetype { get; private set; }
 		private Renderer muzzleRenderer;
 		private Transform pivot;
+		private bool rigMeshAttached;
+		private float fpBodyLen = 0.42f, fpBodyH = 0.09f;
 		private Vector3 basePos;
 		private Vector3 baseEuler;
 		private float kick;          // 0..1
@@ -229,15 +231,70 @@ namespace ShootAR.Phantom
 
 		/// <summary>Attach first-person character rig (arms, sleeves, gloves) from imported mesh assets.</summary>
 		private void BuildCharacterRig() {
+			rigMeshAttached = true; // assume none until a mesh actually attaches
+			rigMeshAttached = false;
 			AttachCharacterMesh("Models/Character/sleeves", "Sleeves", new Vector3(0.14f, -0.31f, -0.25f), new Vector3(14f, -6f, -8f), 0.34f, PhantomTheme.PhSurface4);
 			AttachCharacterMesh("Models/Character/arms", "Arms", new Vector3(0.08f, -0.27f, -0.19f), new Vector3(18f, -4f, 0f), 0.44f, PhantomTheme.PhText4);
 			AttachCharacterMesh("Models/Character/gloves", "Gloves", new Vector3(0.015f, -0.155f, -0.05f), new Vector3(10f, 0f, 0f), 0.17f, PhantomTheme.PhSurface3);
+			if (!rigMeshAttached) BuildProceduralHands();
+		}
+
+		private static GameObject Limb(Transform parent, string name, Vector3 from, Vector3 to, float radius, Color color) {
+			var go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+			go.name = name;
+			var col = go.GetComponent<Collider>();
+			if (col != null) Destroy(col);
+			go.transform.SetParent(parent, false);
+			Vector3 dir = to - from;
+			float len = dir.magnitude;
+			go.transform.localPosition = (from + to) * 0.5f;
+			go.transform.localScale = new Vector3(radius * 2f, Mathf.Max(0.01f, len * 0.5f), radius * 2f);
+			if (len > 1e-5f) go.transform.localRotation = Quaternion.FromToRotation(Vector3.up, dir / len);
+			var r = go.GetComponent<Renderer>();
+			if (r != null) {
+				r.material = PhantomMaterials.Get(color);
+				r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+				r.receiveShadows = false;
+			}
+			return go;
+		}
+
+		/// <summary>Procedural gloved hands gripping the weapon (trigger hand + support hand under the forend), like the reference photos.</summary>
+		private void BuildProceduralHands() {
+			if (pivot == null) return;
+			Color glove = PhantomTheme.Hex("23242A");
+			Color gloveDark = PhantomTheme.Hex("17181C");
+			Color sleeve = PhantomTheme.Hex("2E2F36");
+			Color skin = PhantomTheme.PhText4;
+			float bl = fpBodyLen, bh = fpBodyH;
+			// Grip / trigger area (matches the procedural Grip part).
+			Vector3 gripPos = new Vector3(0.012f, -bh * 0.5f - 0.082f, -bl * 0.26f);
+			// --- Right hand on the grip ---
+			Limb(pivot, "RForearm", new Vector3(0.20f, -0.38f, -0.34f), gripPos + new Vector3(0.045f, -0.03f, 0.01f), 0.038f, skin);
+			Limb(pivot, "RSleeve", new Vector3(0.20f, -0.38f, -0.34f), Vector3.Lerp(new Vector3(0.20f, -0.38f, -0.34f), gripPos, 0.45f), 0.052f, sleeve);
+			Part(pivot, PrimitiveType.Sphere, "RPalm", gripPos + new Vector3(0.018f, -0.012f, 0.012f), new Vector3(-18f, 0f, 0f), new Vector3(0.075f, 0.11f, 0.09f), glove);
+			for (int i = 0; i < 4; i++) {
+				float fy = -0.028f + i * 0.021f;
+				Limb(pivot, "RFinger" + i, gripPos + new Vector3(-0.030f, fy, 0.045f), gripPos + new Vector3(0.028f, fy - 0.004f, 0.052f), 0.011f, gloveDark);
+			}
+			Limb(pivot, "RThumb", gripPos + new Vector3(-0.035f, 0.045f, 0.01f), gripPos + new Vector3(-0.042f, 0.005f, 0.055f), 0.013f, glove);
+			// --- Left support hand under the forend ---
+			Vector3 forePos = new Vector3(0f, -bh * 0.5f - 0.055f, bl * 0.30f);
+			Limb(pivot, "LForearm", new Vector3(-0.22f, -0.38f, -0.30f), forePos + new Vector3(-0.03f, -0.035f, -0.02f), 0.038f, skin);
+			Limb(pivot, "LSleeve", new Vector3(-0.22f, -0.38f, -0.30f), Vector3.Lerp(new Vector3(-0.22f, -0.38f, -0.30f), forePos, 0.45f), 0.052f, sleeve);
+			Part(pivot, PrimitiveType.Sphere, "LPalm", forePos + new Vector3(0f, -0.028f, 0.01f), Vector3.zero, new Vector3(0.11f, 0.045f, 0.12f), glove);
+			for (int i = 0; i < 4; i++) {
+				float fz = -0.045f + i * 0.03f;
+				Limb(pivot, "LFinger" + i, forePos + new Vector3(0.052f, -0.030f, fz), forePos + new Vector3(0.058f, 0.035f, fz + 0.004f), 0.0105f, gloveDark);
+			}
+			Limb(pivot, "LThumb", forePos + new Vector3(-0.055f, -0.02f, 0.045f), forePos + new Vector3(-0.058f, 0.03f, 0.02f), 0.012f, glove);
 		}
 
 		private void AttachCharacterMesh(string resource, string name, Vector3 localPos, Vector3 localEuler, float targetSize, Color fallbackColor) {
 			if (pivot == null) return;
 			Mesh mesh = LoadImportedMesh(resource);
-			if (mesh == null) return;
+			if (mesh == null) { rigMeshAttached = false; return; }
+			rigMeshAttached = true;
 			var go = new GameObject(name + "Mesh");
 			go.transform.SetParent(pivot, false);
 			var mf = go.AddComponent<MeshFilter>();
@@ -286,6 +343,7 @@ namespace ShootAR.Phantom
 			if (a == "shotgun_double") { barLen = 0.54f; stock = true; }
 			if (a == "lmg") { barLen = 0.50f; bodyLen = 0.48f; drum = true; bodyW = 0.085f; bodyH = 0.11f; }
 			if (a == "energy") { barLen = 0.32f; bodyLen = 0.36f; bodyW = 0.078f; bodyH = 0.10f; suppressor = false; }
+			fpBodyLen = bodyLen; fpBodyH = bodyH;
 
 			// Receiver
 			Part(pivot, PrimitiveType.Cube, "Receiver", new Vector3(0, 0, 0), Vector3.zero, new Vector3(bodyW, bodyH, bodyLen), body);

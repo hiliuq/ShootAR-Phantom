@@ -189,7 +189,8 @@ namespace ShootAR.Net
 		public const float AmmoBoxPickupRadius = 1.6f;
 		public const float PickupButtonRadius = 3.5f;
 		public const float SupplyRevealRadius = 6.5f; // Server only reveals crates when player walks close.
-		public const float MinSupplySpacing = 3.0f; // crates keep apart and clear of registered obstacles
+		public const float MinSupplySpacing = 3.0f;
+		public const float FlashBlindRadius = 2.5f; // crates keep apart and clear of registered obstacles
 		public const double AmmoBoxRespawnSec = 10.0;
 		public const int CtfCaptureLimit = 3;
 		public const float FlagPickupRadius = 1.35f;
@@ -203,7 +204,7 @@ namespace ShootAR.Net
 		private readonly int[] gunGameLevel;
 		private int gungameWinnerSlot = -1;
 
-		private static readonly string[] InitialSupplyKinds = { "ammo", "shield", "medkit", "uav" };
+		private static readonly string[] InitialSupplyKinds = { "ammo", "shield", "medkit", "flash", "uav" };
 
 		private readonly List<ServerAmmoBox> ammoBoxes = new List<ServerAmmoBox>();
 		private readonly List<Vec3> obstacles = new List<Vec3>();
@@ -307,6 +308,7 @@ namespace ShootAR.Net
 				case NetProtocol.ReloadRequest: OnReload(conn, now); break;
 				case NetProtocol.PickupRequest: OnPickupRequest(conn, msg, now); break;
 				case NetProtocol.PlayerPose: OnPose(conn, msg, now); break;
+				case NetProtocol.FlashBang: OnFlashBang(conn, msg, now); break;
 				case NetProtocol.Ping: OnPing(conn, msg, now); break;
 				case NetProtocol.Heartbeat: break;
 				default:
@@ -440,6 +442,14 @@ namespace ShootAR.Net
 				"lobby", BuildLobby(now),
 				"serverTime", Math.Round(now, 3),
 				"matchTime", phase == "playing" ? Math.Round(now - matchStartedAt, 3) : 0.0);
+		}
+
+		private void OnFlashBang(ConnState conn, NetMessage msg, double now) {
+			ServerPlayer p = PlayerOf(conn);
+			if (p == null || phase != "playing" || !p.Alive) return;
+			Vec3 pos;
+			if (!TryReadVec3(msg.Payload, "pos", out pos) || !pos.IsFinite()) return;
+			Broadcast(NetProtocol.FlashBang, Json.Obj("pos", Arr3(pos), "by", p.Id, "serverTime", Math.Round(now, 3)));
 		}
 
 		private void OnLeaveRoom(ConnState conn, double now) {
@@ -1206,9 +1216,10 @@ namespace ShootAR.Net
 
 		private string PickSupplyKind() {
 			float r = rng.NextFloat();
-			if (r < 0.45f) return "ammo";
-			if (r < 0.70f) return "shield";
-			if (r < 0.90f) return "medkit";
+			if (r < 0.32f) return "ammo";
+			if (r < 0.52f) return "shield";
+			if (r < 0.70f) return "medkit";
+			if (r < 0.87f) return "flash";
 			return "uav";
 		}
 
@@ -1277,6 +1288,9 @@ namespace ShootAR.Net
 			}
 			else if (kind == "uav") {
 				added = 5; // 5 seconds radar pulse
+			}
+			else if (kind == "flash") {
+				added = 1; // one stun-grenade charge, picked up from the map
 			}
 			Broadcast(NetProtocol.AmmoBoxCollected, Json.Obj("id", box.Id, "kind", kind, "playerId", p.Id, "added", added));
 			if (ammoBoxes.Count < MaxAmmoBoxes && nextAmmoBoxSpawnAt < now) {

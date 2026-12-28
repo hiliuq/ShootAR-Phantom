@@ -164,6 +164,9 @@ namespace ShootAR.Phantom
 			if (PhantomSettings.Gps) StartLocationTracking();
 			PhantomBle.StartBeaconScan();
 			gadgets = gameObject.AddComponent<GadgetSystem>();
+			gadgets.OnFlashDetonated = delegate(Vector3 detPos) {
+				if (lan != null) lan.SendFlashBang(detPos);
+			};
 			soloDir = gameObject.AddComponent<SoloDirector>();
 			curWeapon = lan.Self != null ? lan.Self.WeaponId : (PhantomSettings.LastWeapon ?? WeaponCatalog.DefaultId);
 			if (!ProgressionStore.IsWeaponUnlocked(curWeapon)) {
@@ -297,6 +300,46 @@ namespace ShootAR.Phantom
 			return m;
 		}
 
+		/// <summary>Red first-aid case like the reference photo: open lid with white cross, handle, latches and supplies inside.</summary>
+		private void BuildMedkitVisual(Transform root) {
+			Color red = PhantomTheme.Hex("C1272D");
+			Color redDark = PhantomTheme.Hex("9E1F24");
+			Color white = PhantomTheme.Hex("F2F2F3");
+			Color steel = PhantomTheme.PhText3;
+			Color inner = PhantomTheme.Hex("7E161B");
+			// Base case
+			Prim(PrimitiveType.Cube, "CaseBase", root, new Vector3(0f, -0.04f, 0f), Vector3.zero, new Vector3(0.62f, 0.20f, 0.44f), red);
+			Prim(PrimitiveType.Cube, "CaseInner", root, new Vector3(0f, 0.065f, 0f), Vector3.zero, new Vector3(0.56f, 0.02f, 0.38f), inner);
+			Prim(PrimitiveType.Cube, "BaseTrimTop", root, new Vector3(0f, 0.055f, 0f), Vector3.zero, new Vector3(0.64f, 0.025f, 0.46f), redDark);
+			// White cross on the front face
+			Prim(PrimitiveType.Cube, "CrossV", root, new Vector3(0f, -0.04f, 0.225f), Vector3.zero, new Vector3(0.09f, 0.15f, 0.012f), white);
+			Prim(PrimitiveType.Cube, "CrossH", root, new Vector3(0f, -0.04f, 0.225f), Vector3.zero, new Vector3(0.19f, 0.06f, 0.012f), white);
+			// Open lid hinged at the back edge, leaning back ~105 degrees
+			var lidPivot = new GameObject("LidPivot").transform;
+			lidPivot.SetParent(root, false);
+			lidPivot.localPosition = new Vector3(0f, 0.06f, -0.22f);
+			lidPivot.localEulerAngles = new Vector3(-105f, 0f, 0f);
+			Prim(PrimitiveType.Cube, "Lid", lidPivot, new Vector3(0f, 0.02f, 0.22f), Vector3.zero, new Vector3(0.62f, 0.045f, 0.44f), red);
+			// White cross inside the lid (facing forward when open)
+			Prim(PrimitiveType.Cube, "LidCrossV", lidPivot, new Vector3(0f, -0.008f, 0.22f), Vector3.zero, new Vector3(0.13f, 0.012f, 0.24f), white);
+			Prim(PrimitiveType.Cube, "LidCrossH", lidPivot, new Vector3(0f, -0.008f, 0.22f), Vector3.zero, new Vector3(0.30f, 0.012f, 0.11f), white);
+			// Handle on the front top edge: two posts + grip bar
+			Prim(PrimitiveType.Cylinder, "HandlePostL", root, new Vector3(-0.13f, -0.015f, 0.24f), new Vector3(0f, 0f, 0f), new Vector3(0.03f, 0.035f, 0.03f), redDark);
+			Prim(PrimitiveType.Cylinder, "HandlePostR", root, new Vector3(0.13f, -0.015f, 0.24f), new Vector3(0f, 0f, 0f), new Vector3(0.03f, 0.035f, 0.03f), redDark);
+			Prim(PrimitiveType.Cylinder, "HandleBar", root, new Vector3(0f, 0.01f, 0.265f), new Vector3(0f, 0f, 90f), new Vector3(0.035f, 0.15f, 0.035f), red);
+			// Steel latches
+			Prim(PrimitiveType.Cube, "LatchL", root, new Vector3(-0.20f, 0.045f, 0.23f), Vector3.zero, new Vector3(0.07f, 0.05f, 0.02f), steel);
+			Prim(PrimitiveType.Cube, "LatchR", root, new Vector3(0.20f, 0.045f, 0.23f), Vector3.zero, new Vector3(0.07f, 0.05f, 0.02f), steel);
+			// Supplies inside: bottles, bandage roll, small box
+			Prim(PrimitiveType.Cylinder, "BottleA", root, new Vector3(-0.18f, 0.12f, -0.08f), Vector3.zero, new Vector3(0.07f, 0.09f, 0.07f), white);
+			Prim(PrimitiveType.Cylinder, "BottleACap", root, new Vector3(-0.18f, 0.185f, -0.08f), Vector3.zero, new Vector3(0.05f, 0.03f, 0.05f), redDark);
+			Prim(PrimitiveType.Cylinder, "BottleB", root, new Vector3(-0.05f, 0.115f, -0.10f), Vector3.zero, new Vector3(0.065f, 0.08f, 0.065f), white);
+			Prim(PrimitiveType.Cylinder, "BottleBCap", root, new Vector3(-0.05f, 0.17f, -0.10f), Vector3.zero, new Vector3(0.045f, 0.028f, 0.045f), steel);
+			Prim(PrimitiveType.Cylinder, "BandageRoll", root, new Vector3(0.16f, 0.11f, 0.02f), new Vector3(90f, 0f, 0f), new Vector3(0.11f, 0.07f, 0.11f), white);
+			Prim(PrimitiveType.Cube, "SupplyBox", root, new Vector3(0.12f, 0.105f, -0.11f), new Vector3(0f, 18f, 0f), new Vector3(0.16f, 0.05f, 0.10f), white);
+			Prim(PrimitiveType.Cube, "SupplyBoxCross", root, new Vector3(0.12f, 0.132f, -0.11f), new Vector3(0f, 18f, 0f), new Vector3(0.07f, 0.006f, 0.025f), red);
+		}
+
 		private GameObject BuildAmmoBoxVisual(string id, string kind, Vector3 p) {
 			var root = new GameObject("SupplyBox_" + id);
 			root.transform.SetParent(world, false);
@@ -308,8 +351,21 @@ namespace ShootAR.Phantom
 			if (kind == "shield") { crate = PhantomTheme.PhSurface4; band = PhantomTheme.Cyan; glow = PhantomTheme.Cyan; }
 			else if (kind == "medkit") { crate = PhantomTheme.PhSurface5; band = PhantomTheme.Danger; glow = PhantomTheme.Green; }
 			else if (kind == "uav") { crate = PhantomTheme.PhSurface5; band = PhantomTheme.Yellow; glow = PhantomTheme.Purple; }
+			else if (kind == "flash") { crate = PhantomTheme.PhSurface4; band = PhantomTheme.PhWarn; glow = PhantomTheme.PhWarn; }
 
-			Mesh crateMesh = LoadCrateMesh();
+			// Dedicated models: red first-aid case (medkit) and loose stun grenade (flash).
+			if (kind == "medkit") {
+				BuildMedkitVisual(root);
+			}
+			else if (kind == "flash") {
+				var fg = GadgetSystem.BuildFlashbangVisual();
+				fg.transform.SetParent(root.transform, false);
+				fg.transform.localScale = Vector3.one * 2.0f;
+				fg.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+				fg.transform.localEulerAngles = new Vector3(90f, 0f, 0f); // lying on its side
+			}
+
+			Mesh crateMesh = (kind == "medkit" || kind == "flash") ? null : LoadCrateMesh();
 			if (crateMesh != null) {
 				var mg = new GameObject("LightWarsCrate");
 				mg.transform.SetParent(root.transform, false);
@@ -334,7 +390,7 @@ namespace ShootAR.Phantom
 				mg.transform.localScale = Vector3.one * sc;
 				mg.transform.localPosition = -b.center * sc;
 			}
-			else {
+			else if (kind != "medkit" && kind != "flash") {
 				Prim(PrimitiveType.Cube, "Crate", root.transform, Vector3.zero, Vector3.zero, new Vector3(0.46f, 0.30f, 0.32f), crate);
 				Prim(PrimitiveType.Cube, "Band", root.transform, new Vector3(0f, 0.02f, 0f), Vector3.zero, new Vector3(0.48f, 0.07f, 0.34f), band);
 				Prim(PrimitiveType.Cube, "TopLatch", root.transform, new Vector3(0f, 0.17f, 0f), Vector3.zero, new Vector3(0.18f, 0.05f, 0.12f), glow);
@@ -1126,9 +1182,19 @@ namespace ShootAR.Phantom
 			else if (type == NetProtocol.AmmoBoxCollected) {
 				if (Json.GetString(p, "playerId", "") == lan.SelfId) {
 					int added = Json.GetInt(p, "added", 0);
+					string kind = Json.GetString(p, "kind", "ammo");
 					ResyncAmmo();
-					ShowToast("+" + added + " ĐẠN");
+					if (kind == "flash") {
+						if (gadgets != null) gadgets.AddFlash(Mathf.Max(1, added));
+						ShowToast("NHẶT ĐẠN CHOÁNG +" + Mathf.Max(1, added));
+					} else if (kind == "medkit") ShowToast("HỒI MÁU +" + added);
+					else if (kind == "shield") ShowToast("GIÁP +" + added);
+					else if (kind == "uav") ShowToast("KÍCH HOẠT UAV");
+					else ShowToast("+" + added + " ĐẠN");
 				}
+			}
+			else if (type == NetProtocol.FlashBang) {
+				if (gadgets != null) gadgets.ApplyRemoteFlash(lan.FlashBangPos);
 			}
 			else if (type == NetProtocol.ReloadConfirmed) {
 				reloading = true;

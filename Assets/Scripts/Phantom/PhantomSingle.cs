@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using ShootAR.Net;
 using UnityEngine;
@@ -26,6 +27,11 @@ namespace ShootAR.Phantom
 		private WeaponController weapon;
 		private Camera cam;
 		private SoloDirector solo;
+		private GadgetSystem gadgets;
+		private Button soloFlashBtn;
+		private Image soloFlashImg;
+		private readonly List<GameObject> flashPickups = new List<GameObject>();
+		private float nextFlashPickupAt;
 		private Transform soloWorld;
 
 		private HoldButton fireHold;
@@ -143,6 +149,10 @@ namespace ShootAR.Phantom
 			solo.OnWaveStart = HandleWaveStart;
 			solo.OnCoinsEarned = HandleCoinsEarned;
 			solo.OnAllWavesCleared = HandleAllWavesCleared;
+			gadgets = gameObject.AddComponent<GadgetSystem>();
+			gadgets.OnFlashDetonated = delegate(Vector3 detPos) {
+				if (solo != null) solo.StunDronesNear(detPos, GadgetSystem.BlindRadius, 2.5f);
+			};
 			Transform camT = cam != null ? cam.transform : null;
 			if (weapon != null) {
 				weapon.CustomHit = delegate(Vector3 dir, float dmg, string wid) {
@@ -344,6 +354,15 @@ namespace ShootAR.Phantom
 			coinText = PhantomUI.Label(hud, "CoinEarned", "", 24, PhantomTheme.WithAlpha(PhantomTheme.PhWarn, 0f), PhantomTheme.Title, TextAnchor.LowerLeft);
 			PhantomUI.Place(coinText.rectTransform, 0, 0, 40, 116, 1000, 32);
 			coinText.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
+			soloFlashImg = PhantomUI.StretchImg(hud, "SoloFlashWhite", GadgetSystem.FlashSprite ?? PhantomTheme.Solid, new Color(1f, 1f, 1f, 0f));
+			soloFlashImg.raycastTarget = false;
+			soloFlashBtn = PhantomUI.Button(hud, "FlashBtn", "CHOÁNG ×0", ButtonKind.Primary, delegate {
+				if (gadgets != null && cam != null) {
+					if (gadgets.FlashCharges <= 0) { ShowBanner("NHẶT ĐẠN CHOÁNG TRÊN MẶT ĐẤT"); return; }
+					gadgets.TryThrow(GadgetKind.Flash, cam.transform.position, cam.transform.forward, soloWorld);
+				}
+			}, 24);
+			PhantomUI.Place((RectTransform)soloFlashBtn.transform, 0, 0, 40, 150, 240, 72);
 
 			// Banner
 			banner = PhantomUI.Label(hud, "Banner", "", 54, PhantomTheme.Text, PhantomTheme.Title, TextAnchor.MiddleCenter);
@@ -397,8 +416,52 @@ namespace ShootAR.Phantom
 			RefreshHud(dt);
 		}
 
+		private void UpdateFlashPickups() {
+			if (solo == null || cam == null || soloWorld == null) return;
+			float now = Time.unscaledTime;
+			if (flashPickups.Count < 2 && now >= nextFlashPickupAt) {
+				nextFlashPickupAt = now + 6f;
+				float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+				float dist = UnityEngine.Random.Range(2.6f, 5.0f);
+				Vector3 c = cam.transform.position;
+				Vector3 pp = new Vector3(c.x + Mathf.Sin(ang) * dist, 0.18f, c.z + Mathf.Cos(ang) * dist);
+				var go = GadgetSystem.BuildFlashbangVisual();
+				go.name = "FlashPickup";
+				go.transform.SetParent(soloWorld, false);
+				go.transform.position = pp;
+				go.transform.localScale = Vector3.one * 2.2f;
+				flashPickups.Add(go);
+			}
+			Vector3 cp = cam.transform.position;
+			for (int i = flashPickups.Count - 1; i >= 0; i--) {
+				var go = flashPickups[i];
+				if (go == null) { flashPickups.RemoveAt(i); continue; }
+				go.transform.Rotate(0f, 90f * Time.unscaledDeltaTime, 0f, Space.World);
+				Vector3 gp = go.transform.position;
+				float dx = gp.x - cp.x, dz = gp.z - cp.z;
+				if (dx * dx + dz * dz <= 1.8f * 1.8f) {
+					Destroy(go);
+					flashPickups.RemoveAt(i);
+					if (gadgets != null) gadgets.AddFlash(1);
+					ShowBanner("+1 ĐẠN CHOÁNG  ·  CHOÁNG DRONE TRONG 2,5M");
+					PhantomAudio.PlayAux("ammo_pickup", 0.9f);
+					nextFlashPickupAt = Time.unscaledTime + 14f;
+				}
+			}
+		}
+
 		private void RefreshHud(float dt) {
 			float now = Time.unscaledTime;
+			UpdateFlashPickups();
+			if (gadgets != null) {
+				gadgets.LocalPlayerPos = cam != null ? cam.transform.position : Vector3.zero;
+				gadgets.HasLocalPos = cam != null;
+				if (soloFlashImg != null) soloFlashImg.color = new Color(1f, 1f, 1f, gadgets.FlashAlpha);
+				if (soloFlashBtn != null) {
+					soloFlashBtn.interactable = gadgets.FlashCharges > 0 && gadgets.CooldownRemaining(GadgetKind.Flash) <= 0f;
+					PhantomUI.SetButtonLabel(soloFlashBtn, "CHOÁNG ×" + gadgets.FlashCharges);
+				}
+			}
 			// Vitals
 			int hp = Mathf.Clamp(player.Health, 0, HealthMax);
 			if (healthText != null) healthText.text = hp + " / " + HealthMax;
