@@ -75,13 +75,15 @@ public static class AutoBuild
 		EditorBuildSettings.scenes = scenes.ToArray();
 		Debug.Log("[AutoBuild] Scenes: " + string.Join(", ", ScenePaths));
 
-		// ---- Scripting backend (Mono = sockets/threads, no IL2CPP NDK step) ----
+		// ---- Scripting backend (default Mono2x; set SCRIPTING_BACKEND=IL2CPP for ARM64) ----
 #if UNITY_2021_2_OR_NEWER
-		PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.Mono2x);
+		bool useIl2cpp = Env("SCRIPTING_BACKEND") == "IL2CPP";
+		PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android,
+			useIl2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
 #else
 		PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.Mono2x);
 #endif
-		Debug.Log("[AutoBuild] Scripting backend: Mono2x");
+		Debug.Log("[AutoBuild] Scripting backend: " + PlayerSettings.GetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android));
 
 		// Ship both 32-bit (armeabi-v7a) and 64-bit (arm64-v8a) native libraries in one universal APK.
 #if UNITY_2021_2_OR_NEWER
