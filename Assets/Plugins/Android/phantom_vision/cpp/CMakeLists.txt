@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.10.2)
 project(phantom_vision LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_library(phantom_vision SHARED
@@ -19,6 +19,8 @@ target_compile_options(phantom_vision PRIVATE
 )
 
 find_library(log-lib log)
+find_library(android-lib android)
 target_link_libraries(phantom_vision
     ${log-lib}
+    ${android-lib}
 )

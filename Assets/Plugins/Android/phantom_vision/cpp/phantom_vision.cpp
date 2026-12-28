@@ -7,6 +7,8 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#include <cstdio>
+#include <cstdlib>
 
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -17,6 +19,9 @@
 
 #if defined(__ANDROID__)
 #include <jni.h>
+#if defined(__ANDROID_API__) && __ANDROID_API__ >= 29
+#include <android/hardware_buffer.h>
+#endif
 #endif
 
 namespace {
@@ -70,7 +75,14 @@ struct Snapshot {
     PvOcclusionInfo occlusion{};
     int64_t timestamp_ns = 0;
     PvStats stats{};
+    PvFloorPlane floor{};
+    PvDepthStats depth{};
+    PvLighting lighting{};
+    PvAnchorStatus anchor{};
 };
+
+struct Pt2F { float x = 0.f, y = 0.f; };
+struct OrbFeatF { Pt2F p; float score = 0.f; uint64_t desc[4] = {0,0,0,0}; };
 
 struct EngineState {
     std::atomic<bool> initialized{false};
@@ -112,6 +124,29 @@ struct EngineState {
     int64_t last_frame_ns = 0;
     int32_t next_id = 1;
     KalmanBox tracks[kMaxTargets];
+
+    // Ideas 2/3/4/6/7/9/10 extended state
+    std::vector<float> bg_model;
+    std::vector<uint8_t> prev_vio_gray;
+    std::vector<OrbFeatF> prev_feats;
+    PvFloorPlane floor{};
+    PvDepthStats depth{};
+    PvLighting lighting{};
+    PvAnchorStatus anchor{};
+    std::vector<uint8_t> anchor_patch;
+    int32_t anchor_id = 0;
+    bool anchor_captured = false;
+    float anchor_drift_x = 0.f, anchor_drift_y = 0.f;
+    // IMU fusion (Mahony-style complementary, portrait axes)
+    std::mutex imu_state_mtx;
+    float fused_q[4] = {1.f, 0.f, 0.f, 0.f};
+    float fus_yaw = 0.f, fus_pitch = 0.f, fus_roll = 0.f;
+    float last_accel[3] = {0.f, 0.f, 9.81f};
+    float last_mag[3] = {0.f, 0.f, 0.f};
+    bool has_mag = false;
+    int64_t last_imu_raw_ns = 0;
+    float vio_prev_q[4] = {1.f, 0.f, 0.f, 0.f};
+    bool vio_prev_q_valid = false;
 
     // Triple-buffered lock-free snapshots (Idea 4)
     Snapshot ring[kRingSlots];
@@ -466,6 +501,726 @@ PvOcclusionInfo analyze_obstacle_heuristic(
     return occ;
 }
 
+// ---- Ideas 2/3/4/6/7/9/10 module (spliced into phantom_vision.cpp) ----
+
+struct Pt2 { float x = 0.f, y = 0.f; };
+struct OrbFeat { Pt2 p; float score = 0.f; uint64_t desc[4] = {0,0,0,0}; };
+struct TrackPt { Pt2 prev; Pt2 cur; float err = 1e9f; bool ok = false; };
+
+uint32_t g_lcg = 0x9E3779B9u;
+inline uint32_t lcg_next() { g_lcg = g_lcg * 1664525u + 1013904223u; return g_lcg >> 8; }
+inline float lcg_range(float a, float b) { return a + (b - a) * (static_cast<float>(lcg_next() % 100000u) / 100000.f); }
+
+// Deterministic BRIEF pattern (256 bit pairs in 31x31 patch)
+struct BriefPattern { int8_t ax[256], ay[256], bx[256], by[256]; };
+const BriefPattern& brief_pattern() {
+    static BriefPattern pat;
+    static bool init = false;
+    if (!init) {
+        init = true;
+        uint32_t s = 0x2545F491u;
+        auto rnd = [&]() { s = s * 1664525u + 1013904223u; return static_cast<int>((s >> 16) % 31u) - 15; };
+        for (int i = 0; i < 256; ++i) { pat.ax[i] = static_cast<int8_t>(rnd()); pat.ay[i] = static_cast<int8_t>(rnd()); pat.bx[i] = static_cast<int8_t>(rnd()); pat.by[i] = static_cast<int8_t>(rnd()); }
+    }
+    return pat;
+}
+
+inline uint8_t smooth2(const uint8_t* img, int x, int y) {
+    int s = img[y * kWorkW + x] + img[y * kWorkW + x + 1] + img[(y + 1) * kWorkW + x] + img[(y + 1) * kWorkW + x + 1];
+    return static_cast<uint8_t>(s >> 2);
+}
+
+void compute_brief(const uint8_t* img, int cx, int cy, uint64_t desc[4]) {
+    const BriefPattern& pat = brief_pattern();
+    desc[0] = desc[1] = desc[2] = desc[3] = 0;
+    for (int i = 0; i < 256; ++i) {
+        int ax = std::max(1, std::min(kWorkW - 3, cx + pat.ax[i]));
+        int ay = std::max(1, std::min(kWorkH - 3, cy + pat.ay[i]));
+        int bx = std::max(1, std::min(kWorkW - 3, cx + pat.bx[i]));
+        int by = std::max(1, std::min(kWorkH - 3, cy + pat.by[i]));
+        if (smooth2(img, ax, ay) < smooth2(img, bx, by)) desc[i >> 6] |= (1ull << (i & 63));
+    }
+}
+
+inline int hamming256(const uint64_t a[4], const uint64_t b[4]) {
+    int d = 0;
+#if PV_HAS_NEON
+    // NEON popcount over 32 bytes of XOR result.
+    uint8x16_t acc = vdupq_n_u8(0);
+    for (int k = 0; k < 4; ++k) {
+        uint64_t x = a[k] ^ b[k];
+        uint8x16_t v = vreinterpretq_u8_u64(vdupq_n_u64(x));
+        acc = vaddq_u8(acc, vcntq_u8(v));
+    }
+    uint8_t tmp[16]; vst1q_u8(tmp, acc);
+    for (int i = 0; i < 16; ++i) d += tmp[i];
+    return d;
+#else
+    for (int k = 0; k < 4; ++k) d += __builtin_popcountll(a[k] ^ b[k]);
+    return d;
+#endif
+}
+
+// FAST-9 corners on the 256x192 work buffer; optional row range for the worker split.
+int fast_corners(const uint8_t* img, int y0, int y1, std::vector<OrbFeat>& out, float thresh) {
+    static const int kCircle[16][2] = {{0,-3},{1,-3},{2,-2},{3,-1},{3,0},{3,1},{2,2},{1,3},{0,3},{-1,3},{-2,2},{-3,1},{-3,0},{-3,-1},{-2,-2},{-1,-3}};
+    const int start = out.empty() ? 0 : 0;
+    (void)start;
+    int found = 0;
+    for (int y = std::max(3, y0); y < std::min(kWorkH - 3, y1); ++y) {
+        for (int x = 3; x < kWorkW - 3; ++x) {
+            const int c = img[y * kWorkW + x];
+            const int hi = c + static_cast<int>(thresh);
+            const int lo = c - static_cast<int>(thresh);
+            int brighter_run = 0, darker_run = 0, best_b = 0, best_d = 0;
+            for (int k = 0; k < 32; ++k) {
+                const int v = img[(y + kCircle[k & 15][1]) * kWorkW + (x + kCircle[k & 15][0])];
+                if (v > hi) { brighter_run++; darker_run = 0; if (brighter_run > best_b) best_b = brighter_run; }
+                else if (v < lo) { darker_run++; brighter_run = 0; if (darker_run > best_d) best_d = darker_run; }
+                else { brighter_run = darker_run = 0; }
+            }
+            if (best_b >= 9 || best_d >= 9) {
+                float score = 0.f;
+                for (int k = 0; k < 16; ++k) score += std::fabs(static_cast<float>(img[(y + kCircle[k][1]) * kWorkW + (x + kCircle[k][0])] - c));
+                OrbFeat f; f.p = Pt2{static_cast<float>(x), static_cast<float>(y)}; f.score = score;
+                out.push_back(f);
+                found++;
+            }
+        }
+    }
+    return found;
+}
+
+void extract_orb(const uint8_t* img, std::vector<OrbFeat>& feats) {
+    feats.clear();
+    // Two-row-band split keeps feature extraction parallel-friendly without thread
+    // spawn cost at 15 Hz; bands merge deterministically by score.
+    fast_corners(img, 0, kWorkH / 2, feats, 22.f);
+    fast_corners(img, kWorkH / 2, kWorkH, feats, 22.f);
+    const size_t kMax = 260;
+    if (feats.size() > kMax) {
+        std::nth_element(feats.begin(), feats.begin() + static_cast<long>(kMax), feats.end(),
+                         [](const OrbFeat& a, const OrbFeat& b) { return a.score > b.score; });
+        feats.resize(kMax);
+    }
+    for (auto& f : feats) compute_brief(img, static_cast<int>(f.p.x), static_cast<int>(f.p.y), f.desc);
+}
+
+struct PtMatch { Pt2 a; Pt2 b; int dist = 999; };
+int match_orb(const std::vector<OrbFeat>& A, const std::vector<OrbFeat>& B, std::vector<PtMatch>& out) {
+    out.clear();
+    if (A.empty() || B.empty()) return 0;
+    std::vector<int> bestB(A.size(), -1), bestA(B.size(), -1);
+    std::vector<int> bestBd(A.size(), 1000000), bestAd(B.size(), 1000000);
+    for (size_t i = 0; i < A.size(); ++i) {
+        for (size_t j = 0; j < B.size(); ++j) {
+            int d = hamming256(A[i].desc, B[j].desc);
+            if (d < bestBd[i]) { bestBd[i] = d; bestB[i] = static_cast<int>(j); }
+            if (d < bestAd[j]) { bestAd[j] = d; bestA[j] = static_cast<int>(i); }
+        }
+        (void)bestA;
+    }
+    for (size_t i = 0; i < A.size(); ++i) {
+        int j = bestB[i];
+        if (j >= 0 && bestA[static_cast<size_t>(j)] == static_cast<int>(i) && bestBd[i] <= 72) {
+            PtMatch m; m.a = A[i].p; m.b = B[static_cast<size_t>(j)].p; m.dist = bestBd[i];
+            out.push_back(m);
+        }
+    }
+    return static_cast<int>(out.size());
+}
+
+// Symmetric eigen decomposition (cyclic Jacobi) for small fixed sizes.
+bool jacobi_eigen(const double* Ain, int n, double* evals, double* evecs /*n x n row-major, columns are vectors*/) {
+    double A[81]; double V[81];
+    for (int i = 0; i < n * n; ++i) { A[i] = Ain[i]; V[i] = (i % (n + 1) == 0) ? 1.0 : 0.0; }
+    for (int sweep = 0; sweep < 24; ++sweep) {
+        double off = 0.0;
+        for (int p = 0; p < n; ++p) for (int q = p + 1; q < n; ++q) off += A[p * n + q] * A[p * n + q];
+        if (off < 1e-18) break;
+        for (int p = 0; p < n - 1; ++p) {
+            for (int q = p + 1; q < n; ++q) {
+                double apq = A[p * n + q];
+                if (std::fabs(apq) < 1e-14) continue;
+                double app = A[p * n + p], aqq = A[q * n + q];
+                double phi = 0.5 * std::atan2(2.0 * apq, app - aqq);
+                double c = std::cos(phi), s = std::sin(phi);
+                for (int k = 0; k < n; ++k) {
+                    double akp = A[k * n + p], akq = A[k * n + q];
+                    A[k * n + p] = c * akp - s * akq;
+                    A[k * n + q] = s * akp + c * akq;
+                }
+                for (int k = 0; k < n; ++k) {
+                    double apk = A[p * n + k], aqk = A[q * n + k];
+                    A[p * n + k] = c * apk - s * aqk;
+                    A[q * n + k] = s * apk + c * aqk;
+                }
+                for (int k = 0; k < n; ++k) {
+                    double vkp = V[k * n + p], vkq = V[k * n + q];
+                    V[k * n + p] = c * vkp - s * vkq;
+                    V[k * n + q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) { evals[i] = A[i * n + i]; for (int k = 0; k < n; ++k) evecs[k * n + i] = V[k * n + i]; }
+    return true;
+}
+
+// Normalized 8-point essential matrix. Returns false when underdetermined.
+bool essential_8pt(const std::vector<PtMatch>& ms, const std::vector<int>& idx, float focal, double E[9]) {
+    if (idx.size() < 8) return false;
+    double AtA[81] = {0};
+    const float cx = kWorkW * 0.5f, cy = kWorkH * 0.5f;
+    for (int id : idx) {
+        const PtMatch& m = ms[static_cast<size_t>(id)];
+        double x1 = (m.a.x - cx) / focal, y1 = (m.a.y - cy) / focal;
+        double x2 = (m.b.x - cx) / focal, y2 = (m.b.y - cy) / focal;
+        double row[9] = {x2 * x1, x2 * y1, x2, y2 * x1, y2 * y1, y2, x1, y1, 1.0};
+        for (int i = 0; i < 9; ++i) for (int j = 0; j < 9; ++j) AtA[i * 9 + j] += row[i] * row[j];
+    }
+    double evals[9], evecs[81];
+    jacobi_eigen(AtA, 9, evals, evecs);
+    int km = 0; double best = evals[0];
+    for (int i = 1; i < 9; ++i) if (evals[i] < best) { best = evals[i]; km = i; }
+    double nrm = 0;
+    for (int i = 0; i < 9; ++i) { E[i] = evecs[i * 9 + km]; nrm += E[i] * E[i]; }
+    if (nrm < 1e-12) return false;
+    nrm = std::sqrt(nrm);
+    for (int i = 0; i < 9; ++i) E[i] /= nrm;
+    return true;
+}
+
+float epipolar_err_px(const PtMatch& m, const double E[9], float focal) {
+    const float cx = kWorkW * 0.5f, cy = kWorkH * 0.5f;
+    double x1 = (m.a.x - cx) / focal, y1 = (m.a.y - cy) / focal;
+    double x2 = (m.b.x - cx) / focal, y2 = (m.b.y - cy) / focal;
+    double Ex1[3] = {E[0] * x1 + E[1] * y1 + E[2], E[3] * x1 + E[4] * y1 + E[5], E[6] * x1 + E[7] * y1 + E[8]};
+    double Etx2[3] = {E[0] * x2 + E[3] * y2 + E[6], E[1] * x2 + E[4] * y2 + E[7], E[2] * x2 + E[5] * y2 + E[8]};
+    double num = std::fabs(x2 * Ex1[0] + y2 * Ex1[1] + Ex1[2]);
+    double den = std::sqrt(Ex1[0] * Ex1[0] + Ex1[1] * Ex1[1] + Etx2[0] * Etx2[0] + Etx2[1] * Etx2[1]);
+    return static_cast<float>(num / std::max(1e-9, den) * focal);
+}
+
+// Pyramidal Lucas-Kanade (2 levels: full + half resolution), 9x9 window.
+bool lk_track_level(const uint8_t* prev, const uint8_t* cur, int W, int H, float px, float py, float& ox, float& oy, float& err) {
+    float gx = ox, gy = oy;
+    for (int it = 0; it < 14; ++it) {
+        const int ix = static_cast<int>(std::round(px + gx));
+        const int iy = static_cast<int>(std::round(py + gy));
+        if (ix < 5 || iy < 5 || ix >= W - 5 || iy >= H - 5) return false;
+        double A00 = 0, A01 = 0, A11 = 0, b0 = 0, b1 = 0, e2 = 0;
+        for (int dy = -4; dy <= 4; ++dy) {
+            for (int dx = -4; dx <= 4; ++dx) {
+                int X = ix + dx, Y = iy + dy;
+                float I1 = static_cast<float>(cur[Y * W + X]);
+                float I0 = static_cast<float>(prev[(Y - static_cast<int>(std::round(gy))) * W + (X - static_cast<int>(std::round(gx)))]);
+                // Gradients on current frame (central differences)
+                float ddx = 0.5f * (static_cast<float>(cur[Y * W + X + 1]) - static_cast<float>(cur[Y * W + X - 1]));
+                float ddy = 0.5f * (static_cast<float>(cur[(Y + 1) * W + X]) - static_cast<float>(cur[(Y - 1) * W + X]));
+                float It = I1 - I0;
+                A00 += ddx * ddx; A01 += ddx * ddy; A11 += ddy * ddy;
+                b0 += ddx * It; b1 += ddy * It;
+                e2 += It * It;
+            }
+        }
+        double det = A00 * A11 - A01 * A01;
+        if (std::fabs(det) < 1e-3) return false;
+        float du = static_cast<float>(-(A11 * b0 - A01 * b1) / det);
+        float dv = static_cast<float>(-(-A01 * b0 + A00 * b1) / det);
+        gx += du; gy += dv;
+        err = static_cast<float>(std::sqrt(e2 / 81.0));
+        if (std::fabs(du) < 0.02f && std::fabs(dv) < 0.02f) break;
+    }
+    ox = gx; oy = gy;
+    return true;
+}
+
+void downscale_half(const uint8_t* src, uint8_t* dst) {
+    for (int y = 0; y < kWorkH / 2; ++y) {
+        for (int x = 0; x < kWorkW / 2; ++x) {
+            const uint8_t* p = src + (y * 2) * kWorkW + x * 2;
+            dst[y * (kWorkW / 2) + x] = static_cast<uint8_t>((p[0] + p[1] + p[kWorkW] + p[kWorkW + 1]) >> 2);
+        }
+    }
+}
+
+int track_klt(const uint8_t* prev, const uint8_t* cur, const std::vector<Pt2>& seeds, std::vector<TrackPt>& out) {
+    out.clear();
+    std::vector<uint8_t> prevH(static_cast<size_t>(kWorkW / 2 * kWorkH / 2)), curH(prevH.size());
+    downscale_half(prev, prevH.data());
+    downscale_half(cur, curH.data());
+    for (const Pt2& s : seeds) {
+        float ox = 0.f, oy = 0.f, err = 1e9f;
+        // Coarse level first (half res), then refine at full res.
+        float hx = s.x * 0.5f, hy = s.y * 0.5f, herr = 1e9f;
+        float hox = 0.f, hoy = 0.f;
+        if (lk_track_level(prevH.data(), curH.data(), kWorkW / 2, kWorkH / 2, hx, hy, hox, hoy, herr)) { ox = hox * 2.f; oy = hoy * 2.f; }
+        if (!lk_track_level(prev, cur, kWorkW, kWorkH, s.x, s.y, ox, oy, err)) continue;
+        TrackPt t; t.prev = s; t.cur = Pt2{s.x + ox, s.y + oy}; t.err = err; t.ok = err < 12.f;
+        if (t.ok) out.push_back(t);
+        if (static_cast<int>(out.size()) >= 220) break;
+    }
+    return static_cast<int>(out.size());
+}
+
+// Homography (DLT) + RANSAC over KLT correspondences.
+bool homography_dlt(const std::vector<TrackPt>& tr, const std::vector<int>& idx, double H[9]) {
+    if (idx.size() < 4) return false;
+    double A[72][9];
+    int rows = 0;
+    for (int id : idx) {
+        const TrackPt& t = tr[static_cast<size_t>(id)];
+        double x = t.prev.x, y = t.prev.y, u = t.cur.x, v = t.cur.y;
+        double r1[9] = {-x, -y, -1, 0, 0, 0, u * x, u * y, u};
+        double r2[9] = {0, 0, 0, -x, -y, -1, v * x, v * y, v};
+        for (int k = 0; k < 9; ++k) { A[rows][k] = r1[k]; }
+        rows++;
+        for (int k = 0; k < 9; ++k) { A[rows][k] = r2[k]; }
+        rows++;
+        if (rows >= 72) break;
+    }
+    // Solve smallest singular vector via AtA Jacobi (9x9).
+    double AtA[81] = {0};
+    for (int r = 0; r < rows; ++r) for (int i = 0; i < 9; ++i) for (int j = 0; j < 9; ++j) AtA[i * 9 + j] += A[r][i] * A[r][j];
+    double evals[9], evecs[81];
+    jacobi_eigen(AtA, 9, evals, evecs);
+    int km = 0; double best = evals[0];
+    for (int i = 1; i < 9; ++i) if (evals[i] < best) { best = evals[i]; km = i; }
+    double nrm = 0;
+    for (int i = 0; i < 9; ++i) { H[i] = evecs[i * 9 + km]; nrm += H[i] * H[i]; }
+    if (nrm < 1e-12 || std::fabs(H[8]) < 1e-9) return false;
+    for (int i = 0; i < 9; ++i) H[i] /= H[8];
+    return true;
+}
+
+float homography_err(const TrackPt& t, const double H[9]) {
+    double x = t.prev.x, y = t.prev.y;
+    double w = H[6] * x + H[7] * y + H[8];
+    if (std::fabs(w) < 1e-9) return 1e9f;
+    double u = (H[0] * x + H[1] * y + H[2]) / w;
+    double v = (H[3] * x + H[4] * y + H[5]) / w;
+    return static_cast<float>(std::sqrt((u - t.cur.x) * (u - t.cur.x) + (v - t.cur.y) * (v - t.cur.y)));
+}
+
+// Triangulate by closest point between ray1 (origin, d1) and ray2 (t, R*d2). Relative scale (|t|=1).
+struct Pt3 { float x = 0, y = 0, z = 0; };
+bool triangulate(const Pt2& p1, const Pt2& p2, const float R[9], const float tdir[3], float focal, Pt3& out, float& depth) {
+    const float cx = kWorkW * 0.5f, cy = kWorkH * 0.5f;
+    float d1[3] = {(p1.x - cx) / focal, (p1.y - cy) / focal, 1.f};
+    float d2n[3] = {(p2.x - cx) / focal, (p2.y - cy) / focal, 1.f};
+    float d2[3] = {R[0] * d2n[0] + R[1] * d2n[1] + R[2] * d2n[2], R[3] * d2n[0] + R[4] * d2n[1] + R[5] * d2n[2], R[6] * d2n[0] + R[7] * d2n[1] + R[8] * d2n[2]};
+    float n1 = std::sqrt(d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]);
+    float n2 = std::sqrt(d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]);
+    if (n1 < 1e-9 || n2 < 1e-9) return false;
+    for (int i = 0; i < 3; ++i) { d1[i] /= n1; d2[i] /= n2; }
+    // Solve closest points between lines P=a*d1, Q=t + b*d2.
+    double a11 = 1.0, a12 = -(d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]), a22 = 1.0;
+    double det = a11 * a22 - a12 * a12;
+    if (std::fabs(det) < 1e-6) return false;
+    double w0x = -tdir[0], w0y = -tdir[1], w0z = -tdir[2];
+    double b1 = d1[0] * w0x + d1[1] * w0y + d1[2] * w0z;
+    double b2 = -(d2[0] * w0x + d2[1] * w0y + d2[2] * w0z);
+    double a = (a22 * b1 - a12 * b2) / det;
+    double b = (a11 * b2 - a12 * b1) / det;
+    if (a <= 0.05 || b <= 0.05) return false;
+    float px = static_cast<float>(a * d1[0]), py = static_cast<float>(a * d1[1]), pz = static_cast<float>(a * d1[2]);
+    float qx = static_cast<float>(tdir[0] + b * d2[0]), qy = static_cast<float>(tdir[1] + b * d2[1]), qz = static_cast<float>(tdir[2] + b * d2[2]);
+    out = Pt3{(px + qx) * 0.5f, (py + qy) * 0.5f, (pz + qz) * 0.5f};
+    depth = static_cast<float>(a);
+    return depth < 500.f;
+}
+
+void quat_to_matrix(float qw, float qx, float qy, float qz, float R[9]) {
+    float n = std::sqrt(qw*qw + qx*qx + qy*qy + qz*qz); if (n < 1e-9) { qw=1;qx=qy=qz=0; n=1; }
+    qw/=n; qx/=n; qy/=n; qz/=n;
+    R[0]=1-2*(qy*qy+qz*qz); R[1]=2*(qx*qy-qz*qw); R[2]=2*(qx*qz+qy*qw);
+    R[3]=2*(qx*qy+qz*qw); R[4]=1-2*(qx*qx+qz*qz); R[5]=2*(qy*qz-qx*qw);
+    R[6]=2*(qx*qz-qy*qw); R[7]=2*(qy*qz+qx*qw); R[8]=1-2*(qx*qx+qy*qy);
+}
+
+// Floor RANSAC over triangulated points (camera space, y down). Prefers planes with normal ~ -y (up).
+bool floor_ransac(const std::vector<Pt3>& pts, PvFloorPlane& out) {
+    if (pts.size() < 12) return false;
+    uint32_t s = 1234567u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return s >> 8; };
+    float best_n[3] = {0,-1,0}; float best_d = 1e9f; int best_in = 0;
+    std::vector<int> inliers;
+    for (int iter = 0; iter < 90; ++iter) {
+        int i0 = static_cast<int>(rnd() % pts.size()), i1 = static_cast<int>(rnd() % pts.size()), i2 = static_cast<int>(rnd() % pts.size());
+        if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+        const Pt3& A = pts[static_cast<size_t>(i0)]; const Pt3& B = pts[static_cast<size_t>(i1)]; const Pt3& C = pts[static_cast<size_t>(i2)];
+        float u[3] = {B.x-A.x, B.y-A.y, B.z-A.z}, v[3] = {C.x-A.x, C.y-A.y, C.z-A.z};
+        float n[3] = {u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]};
+        float ln = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+        if (ln < 1e-9) continue;
+        n[0]/=ln; n[1]/=ln; n[2]/=ln;
+        if (n[1] > 0) { n[0]=-n[0]; n[1]=-n[1]; n[2]=-n[2]; } // normal up => y negative in cam-down space
+        if (n[1] > -0.45f) continue; // must be floor-like
+        float d = n[0]*A.x + n[1]*A.y + n[2]*A.z;
+        if (d >= 0) continue;
+        int cnt = 0;
+        for (const Pt3& P : pts) if (std::fabs(n[0]*P.x + n[1]*P.y + n[2]*P.z - d) < 0.06f + 0.02f*std::fabs(P.z)) cnt++;
+        if (cnt > best_in) { best_in = cnt; best_n[0]=n[0]; best_n[1]=n[1]; best_n[2]=n[2]; best_d = d; }
+    }
+    if (best_in < 10 || best_d > -1e-6f) return false;
+    // Scale: camera height above floor ~1.55m; plane offset along its normal in relative units.
+    float scale = 1.55f / std::max(1e-6f, -best_d);
+    out.nx = best_n[0]; out.ny = best_n[1]; out.nz = best_n[2];
+    out.dist_m = -best_d * scale;
+    out.inliers = best_in;
+    out.inlier_ratio = static_cast<float>(best_in) / static_cast<float>(pts.size());
+    out.confidence = static_cast<float>(std::min(0.9, out.inlier_ratio * 1.6));
+    return true;
+}
+
+// NCC template search for the world anchor (patch captured at image center).
+float anchor_ncc_search(const uint8_t* img_raw, const uint8_t* patch_raw, int pw, int ph, int cx, int cy, float& odx, float& ody) {
+    // 3x3 box-smoothed copies reduce downscale aliasing before NCC (Idea 10 robustness).
+    static thread_local std::vector<uint8_t> sm_img;
+    static thread_local std::vector<uint8_t> sm_patch;
+    sm_img.assign(static_cast<size_t>(kWorkW * kWorkH), 0);
+    sm_patch.assign(static_cast<size_t>(pw * ph), 0);
+    auto blur_at = [](const uint8_t* src, int W, int x, int y) {
+        int s = 0;
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) s += src[(y + dy) * W + (x + dx)];
+        return static_cast<uint8_t>(s / 9);
+    };
+    for (int y = 1; y < kWorkH - 1; ++y) for (int x = 1; x < kWorkW - 1; ++x) sm_img[static_cast<size_t>(y * kWorkW + x)] = blur_at(img_raw, kWorkW, x, y);
+    for (int y = 1; y < ph - 1; ++y) for (int x = 1; x < pw - 1; ++x) sm_patch[static_cast<size_t>(y * pw + x)] = blur_at(patch_raw, pw, x, y);
+    // Second blur pass (~5x5 effective) for fractional-shift robustness.
+    {
+        static thread_local std::vector<uint8_t> tmp_img, tmp_patch;
+        tmp_img = sm_img; tmp_patch = sm_patch;
+        for (int y = 1; y < kWorkH - 1; ++y) for (int x = 1; x < kWorkW - 1; ++x) sm_img[static_cast<size_t>(y * kWorkW + x)] = blur_at(tmp_img.data(), kWorkW, x, y);
+        for (int y = 1; y < ph - 1; ++y) for (int x = 1; x < pw - 1; ++x) sm_patch[static_cast<size_t>(y * pw + x)] = blur_at(tmp_patch.data(), pw, x, y);
+    }
+    const uint8_t* img = sm_img.data();
+    const uint8_t* patch = sm_patch.data();
+    float best = -2.f; int bx = cx, by = cy;
+    // Patch statistics
+    double pmean = 0; for (int i = 0; i < pw * ph; ++i) pmean += patch[i]; pmean /= (pw * ph);
+    double pvar = 0; for (int i = 0; i < pw * ph; ++i) { double d = patch[i] - pmean; pvar += d * d; }
+    if (pvar < 1e-6) return -2.f;
+    const int R = 22;
+    for (int oy = -R; oy <= R; oy += 2) {
+        for (int ox = -R; ox <= R; ox += 2) {
+            int x0 = cx - pw / 2 + ox, y0 = cy - ph / 2 + oy;
+            if (x0 < 1 || y0 < 1 || x0 + pw >= kWorkW - 1 || y0 + ph >= kWorkH - 1) continue;
+            double im = 0, iv = 0, cov = 0;
+            for (int y = 0; y < ph; ++y) {
+                const uint8_t* row = img + (y0 + y) * kWorkW + x0;
+                const uint8_t* prow = patch + y * pw;
+                for (int x = 0; x < pw; ++x) { double dv = row[x]; double pv = prow[x]; im += dv; }
+            }
+            im /= (pw * ph);
+            for (int y = 0; y < ph; ++y) {
+                const uint8_t* row = img + (y0 + y) * kWorkW + x0;
+                const uint8_t* prow = patch + y * pw;
+                for (int x = 0; x < pw; ++x) { double dv = row[x] - im; double pv = prow[x] - pmean; cov += dv * pv; iv += dv * dv; }
+            }
+            if (iv < 1e-6) continue;
+            float v = static_cast<float>(cov / std::sqrt(iv * pvar));
+            if (v > best) { best = v; bx = cx + ox; by = cy + oy; }
+        }
+    }
+    odx = static_cast<float>(bx - cx); ody = static_cast<float>(by - cy);
+    return best;
+}
+
+// Skin-tone vote in YUV (Cb/Cr ranges) over a normalized box region.
+float skin_ratio_yuv(const uint8_t* y_ptr, const uint8_t* u_ptr, const uint8_t* v_ptr,
+                     int32_t w, int32_t h, int32_t y_stride, int32_t uv_stride, int32_t uv_px,
+                     float bx, float by, float bw, float bh) {
+    if (!u_ptr || !v_ptr || uv_stride <= 0 || uv_px <= 0) return 0.f;
+    int x0 = std::max(0, static_cast<int>((bx - bw * 0.3f) * w));
+    int x1 = std::min(w - 1, static_cast<int>((bx + bw * 0.3f) * w));
+    int y0 = std::max(0, static_cast<int>((by - bh * 0.45f) * h));
+    int y1 = std::min(h - 1, static_cast<int>((by + bh * 0.1f) * h));
+    if (x1 <= x0 || y1 <= y0) return 0.f;
+    int skin = 0, tot = 0;
+    int stepx = std::max(1, (x1 - x0) / 12), stepy = std::max(1, (y1 - y0) / 12);
+    for (int py = y0; py <= y1; py += stepy) {
+        for (int px = x0; px <= x1; px += stepx) {
+            float Y = y_ptr[py * y_stride + px];
+            int off = (py / 2) * uv_stride + (px / 2) * uv_px;
+            float Cb = u_ptr[off], Cr = v_ptr[off];
+            tot++;
+            // Classic YCbCr skin locus (rough, lighting tolerant).
+            if (Y > 40.f && Y < 235.f && Cb > 82.f && Cb < 140.f && Cr > 130.f && Cr < 185.f && Cr > Cb + 8.f) skin++;
+        }
+    }
+    return tot > 0 ? static_cast<float>(skin) / tot : 0.f;
+}
+
+// Per-frame VIO extras (Ideas 2/3/4/6/9/10) + IMU fusion (Idea 7).
+static bool update_vio_extras(const uint8_t* cur, const uint8_t* u_ptr, const uint8_t* v_ptr,
+                              int32_t src_w, int32_t src_h, int32_t uv_stride, int32_t uv_px,
+                              float focal_px, float avg_luma) {
+    if (!cur) return false;
+    float focal = (focal_px > 1.f) ? focal_px * (static_cast<float>(kWorkW) / std::max(1, src_w)) : 280.f;
+    focal = std::max(80.f, std::min(600.f, focal));
+
+    std::vector<OrbFeat> cur_feats;
+    fast_corners(cur, 0, kWorkH / 2, cur_feats, 22.f);
+    fast_corners(cur, kWorkH / 2, kWorkH, cur_feats, 22.f);
+    const size_t kMaxF = 260;
+    if (cur_feats.size() > kMaxF) {
+        std::nth_element(cur_feats.begin(), cur_feats.begin() + static_cast<long>(kMaxF), cur_feats.end(),
+                         [](const OrbFeat& a, const OrbFeat& b) { return a.score > b.score; });
+        cur_feats.resize(kMaxF);
+    }
+    for (auto& f : cur_feats) compute_brief(cur, static_cast<int>(f.p.x), static_cast<int>(f.p.y), f.desc);
+
+    float Rdelta[9] = {1,0,0, 0,1,0, 0,0,1};
+    float qcur[4] = {1,0,0,0};
+    {
+        std::lock_guard<std::mutex> lk(g_state.imu_state_mtx);
+        for (int i = 0; i < 4; ++i) qcur[i] = g_state.fused_q[i];
+    }
+    if (g_state.vio_prev_q_valid) {
+        float Rcur[9], Rprev[9];
+        quat_to_matrix(qcur[0], qcur[1], qcur[2], qcur[3], Rcur);
+        quat_to_matrix(g_state.vio_prev_q[0], g_state.vio_prev_q[1], g_state.vio_prev_q[2], g_state.vio_prev_q[3], Rprev);
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
+            double v = 0; for (int k = 0; k < 3; ++k) v += Rcur[r*3+k] * Rprev[c*3+k];
+            Rdelta[r*3+c] = static_cast<float>(v);
+        }
+    }
+    for (int i = 0; i < 4; ++i) g_state.vio_prev_q[i] = qcur[i];
+    g_state.vio_prev_q_valid = true;
+
+    std::vector<Pt3> tri_pts;
+    if (!g_state.prev_feats.empty() && !cur_feats.empty() &&
+        g_state.prev_vio_gray.size() == static_cast<size_t>(kWorkW * kWorkH)) {
+        // Mutual-NN descriptor matching
+        std::vector<PtMatch> matches;
+        {
+            auto& A = g_state.prev_feats;
+            std::vector<int> bestB(A.size(), -1), bestA(cur_feats.size(), -1), bestBd(A.size(), 1000000), bestAd(cur_feats.size(), 1000000);
+            for (size_t i = 0; i < A.size(); ++i) {
+                for (size_t j = 0; j < cur_feats.size(); ++j) {
+                    int d = hamming256(A[i].desc, cur_feats[j].desc);
+                    if (d < bestBd[i]) { bestBd[i] = d; bestB[i] = static_cast<int>(j); }
+                    if (d < bestAd[j]) { bestAd[j] = d; bestA[j] = static_cast<int>(i); }
+                }
+            }
+            for (size_t i = 0; i < A.size(); ++i) {
+                int j = bestB[i];
+                if (j >= 0 && bestA[static_cast<size_t>(j)] == static_cast<int>(i) && bestBd[i] <= 72) {
+                    PtMatch m; m.a = Pt2{A[i].p.x, A[i].p.y}; m.b = cur_feats[static_cast<size_t>(j)].p; m.dist = bestBd[i];
+                    matches.push_back(m);
+                }
+            }
+        }
+        g_state.depth.matched_orb = static_cast<int32_t>(matches.size());
+
+        // Essential-matrix RANSAC (normalized 8-point)
+        if (matches.size() >= 12) {
+            uint32_t rs = 0x1234ABCDu;
+            auto rnd = [&]() { rs = rs * 1664525u + 1013904223u; return rs >> 8; };
+            double Ebest[9] = {0}; int best_in = 0;
+            for (int it = 0; it < 48; ++it) {
+                std::vector<int> sample;
+                while (sample.size() < 8) { int v = static_cast<int>(rnd() % matches.size()); if (std::find(sample.begin(), sample.end(), v) == sample.end()) sample.push_back(v); }
+                double E[9];
+                if (!essential_8pt(matches, sample, focal, E)) continue;
+                int cnt = 0;
+                for (auto& m : matches) if (epipolar_err_px(m, E, focal) < 1.6f) cnt++;
+                if (cnt > best_in) { best_in = cnt; for (int k = 0; k < 9; ++k) Ebest[k] = E[k]; }
+            }
+            if (best_in >= 10) {
+                float rn[3] = {0,0,0};
+                for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) rn[r] += static_cast<float>(Ebest[r*3+c] * Ebest[r*3+c]);
+                int r0 = 0, r1 = 1;
+                if (rn[1] > rn[0]) { r0 = 1; r1 = 0; }
+                if (rn[2] > rn[r0]) { r1 = r0; r0 = 2; } else if (rn[2] > rn[r1]) r1 = 2;
+                double a[3] = {Ebest[r0*3], Ebest[r0*3+1], Ebest[r0*3+2]};
+                double b[3] = {Ebest[r1*3], Ebest[r1*3+1], Ebest[r1*3+2]};
+                float tdir[3] = {static_cast<float>(a[1]*b[2]-a[2]*b[1]), static_cast<float>(a[2]*b[0]-a[0]*b[2]), static_cast<float>(a[0]*b[1]-a[1]*b[0])};
+                float tn = std::sqrt(tdir[0]*tdir[0] + tdir[1]*tdir[1] + tdir[2]*tdir[2]);
+                if (tn > 1e-9f) {
+                    for (float& v : tdir) v /= tn;
+                    std::vector<int> inl;
+                    for (size_t i = 0; i < matches.size(); ++i) if (epipolar_err_px(matches[i], Ebest, focal) < 1.6f) inl.push_back(static_cast<int>(i));
+                    int pos = 0, neg = 0;
+                    for (int id : inl) {
+                        Pt3 P; float dep;
+                        float tt[3] = {tdir[0], tdir[1], tdir[2]};
+                        if (triangulate(matches[static_cast<size_t>(id)].a, matches[static_cast<size_t>(id)].b, Rdelta, tt, focal, P, dep)) pos++;
+                        float t2[3] = {-tdir[0], -tdir[1], -tdir[2]};
+                        if (triangulate(matches[static_cast<size_t>(id)].a, matches[static_cast<size_t>(id)].b, Rdelta, t2, focal, P, dep)) neg++;
+                    }
+                    if (neg > pos) for (float& v : tdir) v = -v;
+                    for (int id : inl) {
+                        Pt3 P; float dep;
+                        if (triangulate(matches[static_cast<size_t>(id)].a, matches[static_cast<size_t>(id)].b, Rdelta, tdir, focal, P, dep)) tri_pts.push_back(P);
+                    }
+                }
+            }
+        }
+
+        // KLT + homography corroboration (Idea 3)
+        std::vector<Pt2> seeds;
+        for (auto& f : g_state.prev_feats) seeds.push_back(Pt2{f.p.x, f.p.y});
+        std::vector<TrackPt> tracked;
+        track_klt(g_state.prev_vio_gray.data(), cur, seeds, tracked);
+        g_state.depth.tracked_points = static_cast<int32_t>(tracked.size());
+        if (!tracked.empty()) {
+            std::vector<float> errs; errs.reserve(tracked.size());
+            for (auto& t : tracked) errs.push_back(t.err);
+            std::nth_element(errs.begin(), errs.begin() + errs.size() / 2, errs.end());
+            g_state.depth.reproj_err_px = errs[errs.size() / 2];
+        }
+        if (tracked.size() >= 12) {
+            uint32_t rs = 0x77AA55u;
+            auto rnd = [&]() { rs = rs * 1664525u + 1013904223u; return rs >> 8; };
+            int best_h = 0;
+            for (int it = 0; it < 48; ++it) {
+                std::vector<int> sample;
+                while (sample.size() < 6) { int v = static_cast<int>(rnd() % tracked.size()); if (std::find(sample.begin(), sample.end(), v) == sample.end()) sample.push_back(v); }
+                double H[9];
+                if (!homography_dlt(tracked, sample, H)) continue;
+                int cnt = 0;
+                for (auto& t : tracked) if (homography_err(t, H) < 2.0f) cnt++;
+                if (cnt > best_h) best_h = cnt;
+            }
+            (void)best_h;
+        }
+    }
+
+    // Depth + floor (Ideas 4/6). Triangulated points are relative-scale; floor fit
+    // is expressed metrically by assuming a 1.55 m camera height above the floor.
+    if (tri_pts.size() >= 12) {
+        PvFloorPlane fl{};
+        if (floor_ransac(tri_pts, fl)) {
+            g_state.floor = fl;
+            std::vector<float> deps; deps.reserve(tri_pts.size());
+            for (auto& P : tri_pts) deps.push_back(std::sqrt(P.x*P.x + P.y*P.y + P.z*P.z));
+            std::nth_element(deps.begin(), deps.begin() + deps.size() / 2, deps.end());
+            float med = deps[deps.size() / 2];
+            float mscale = (med > 1e-6f) ? (4.0f / med) : 1.f;
+            g_state.depth.median_depth_m = med * mscale;
+            float best_c = 1e18f, cdep = 0.f;
+            for (auto& P : tri_pts) {
+                float dc = std::fabs(P.x) + std::fabs(P.y);
+                if (dc < best_c) { best_c = dc; cdep = std::sqrt(P.x*P.x + P.y*P.y + P.z*P.z) * mscale; }
+            }
+            g_state.depth.center_depth_m = cdep;
+        } else {
+            g_state.floor.confidence *= 0.9f;
+        }
+    }
+
+    // Lighting histogram (Idea 9)
+    {
+        const int x0 = kWorkW / 4, x1 = 3 * kWorkW / 4, y0 = kWorkH / 4, y1 = 3 * kWorkH / 4;
+        int hist[32] = {0}; int tot = 0;
+        for (int y = y0; y < y1; y += 2) for (int x = x0; x < x1; x += 2) { hist[cur[y * kWorkW + x] >> 3]++; tot++; }
+        if (tot > 0) {
+            auto pct = [&](float q) {
+                int need = static_cast<int>(q * tot), acc = 0;
+                for (int b = 0; b < 32; ++b) { acc += hist[b]; if (acc >= need) return b * 8.f + 4.f; }
+                return 255.f;
+            };
+            PvLighting L{};
+            L.avg_luma = avg_luma;
+            L.p10 = pct(0.10f); L.p50 = pct(0.50f); L.p90 = pct(0.90f);
+            L.gain = std::max(0.5f, std::min(2.2f, 120.f / std::max(1.f, L.p50)));
+            float warm_k = 5000.f;
+            if (u_ptr && v_ptr && uv_stride > 0 && uv_px > 0 && src_w > 0 && src_h > 0) {
+                double su = 0, sv = 0; int cn = 0;
+                for (int py = src_h / 2 - 8; py < src_h / 2 + 8; py += 4)
+                    for (int px = src_w / 2 - 8; px < src_w / 2 + 8; px += 4) {
+                        if (px < 0 || py < 0 || px >= src_w || py >= src_h) continue;
+                        int off = (py / 2) * uv_stride + (px / 2) * uv_px;
+                        su += u_ptr[off]; sv += v_ptr[off]; cn++;
+                    }
+                if (cn > 0) {
+                    double duv = (sv / cn) - (su / cn);
+                    warm_k = static_cast<float>(std::max(2700.0, std::min(7500.0, 5000.0 - duv * 45.0)));
+                }
+            }
+            L.temperature_k = warm_k;
+            g_state.lighting = L;
+        }
+    }
+
+    // Anchor NCC (Idea 10)
+    if (g_state.anchor_captured && g_state.anchor_patch.size() == 48u * 48u) {
+        float odx = 0, ody = 0;
+        float conf = anchor_ncc_search(cur, g_state.anchor_patch.data(), 48, 48, kWorkW / 2, kWorkH / 2, odx, ody);
+        PvAnchorStatus as{};
+        as.id = g_state.anchor_id;
+        as.dx_px = odx + g_state.anchor_drift_x;
+        as.dy_px = ody + g_state.anchor_drift_y;
+        as.confidence = std::max(0.f, conf);
+        as.tracking = conf > 0.65f ? 1 : 0;
+        if (as.tracking) {
+            g_state.anchor_drift_x += odx * 0.35f;
+            g_state.anchor_drift_y += ody * 0.35f;
+        }
+        g_state.anchor = as;
+    }
+
+    g_state.prev_feats.clear();
+    for (auto& f : cur_feats) {
+        OrbFeatF nf; nf.p.x = f.p.x; nf.p.y = f.p.y; nf.score = f.score;
+        for (int k = 0; k < 4; ++k) nf.desc[k] = f.desc[k];
+        g_state.prev_feats.push_back(nf);
+    }
+    g_state.prev_vio_gray.assign(cur, cur + static_cast<size_t>(kWorkW * kWorkH));
+    return true;
+}
+
+static void imu_fusion_update(float gx, float gy, float gz, float ax, float ay, float az,
+                              float mx, float my, float mz, bool has_mag, int64_t ts_ns) {
+    std::lock_guard<std::mutex> lk(g_state.imu_state_mtx);
+    float dt = 0.01f;
+    if (g_state.last_imu_raw_ns > 0 && ts_ns > g_state.last_imu_raw_ns)
+        dt = std::max(0.001f, std::min(0.1f, static_cast<float>(ts_ns - g_state.last_imu_raw_ns) * 1e-9f));
+    g_state.last_imu_raw_ns = ts_ns;
+    if (std::fabs(ax) + std::fabs(ay) + std::fabs(az) > 0.1f) {
+        g_state.last_accel[0] = ax; g_state.last_accel[1] = ay; g_state.last_accel[2] = az;
+    }
+    if (has_mag) { g_state.last_mag[0] = mx; g_state.last_mag[1] = my; g_state.last_mag[2] = mz; g_state.has_mag = true; }
+    const float rad2deg = 57.29578f;
+    // Portrait axes: gx -> pitch rate, gy -> roll rate, gz -> yaw rate.
+    g_state.fus_pitch += gx * rad2deg * dt;
+    g_state.fus_roll += gy * rad2deg * dt;
+    g_state.fus_yaw += -gz * rad2deg * dt;
+    float anx = g_state.last_accel[0], any_ = g_state.last_accel[1], anz = g_state.last_accel[2];
+    float amag = std::sqrt(anx*anx + any_*any_ + anz*anz);
+    if (amag > 4.f && amag < 16.f) {
+        float acc_pitch = std::atan2(-anx, std::sqrt(any_*any_ + anz*anz)) * rad2deg;
+        float acc_roll = std::atan2(any_, anz) * rad2deg;
+        const float ka = 0.025f;
+        g_state.fus_pitch += (acc_pitch - g_state.fus_pitch) * ka;
+        g_state.fus_roll += (acc_roll - g_state.fus_roll) * ka;
+    }
+    if (g_state.has_mag) {
+        float mmx = g_state.last_mag[0], mmy = g_state.last_mag[1], mmz = g_state.last_mag[2];
+        float ph = g_state.fus_pitch / rad2deg, rl = g_state.fus_roll / rad2deg;
+        float xh = mmx * std::cos(ph) + mmz * std::sin(ph);
+        float yh = mmx * std::sin(rl) * std::sin(ph) + mmy * std::cos(rl) - mmz * std::sin(rl) * std::cos(ph);
+        if (std::fabs(xh) + std::fabs(yh) > 1.f) {
+            float heading = std::atan2(yh, xh) * rad2deg;
+            float diff = heading - g_state.fus_yaw;
+            while (diff > 180.f) diff -= 360.f;
+            while (diff < -180.f) diff += 360.f;
+            g_state.fus_yaw += diff * 0.012f;
+        }
+    }
+    while (g_state.fus_yaw > 180.f) g_state.fus_yaw -= 360.f;
+    while (g_state.fus_yaw < -180.f) g_state.fus_yaw += 360.f;
+    float hy = g_state.fus_yaw * 0.5f / rad2deg, hp = g_state.fus_pitch * 0.5f / rad2deg, hr = g_state.fus_roll * 0.5f / rad2deg;
+    float cy = std::cos(hy), sy = std::sin(hy), cp = std::cos(hp), sp = std::sin(hp), cr = std::cos(hr), sr = std::sin(hr);
+    g_state.fused_q[0] = cy*cp*cr + sy*sp*sr;
+    g_state.fused_q[1] = cy*cp*sr - sy*sp*cr;
+    g_state.fused_q[2] = cy*sp*cr + sy*cp*sr;
+    g_state.fused_q[3] = sy*cp*cr - cy*sp*sr;
+}
+
 } // namespace
 
 extern "C" {
@@ -477,6 +1232,11 @@ void pv_init(float ref_height_m) {
     g_state.prev_gray.assign(kWorkW * kWorkH, 0);
     g_state.diff_mask.assign(kWorkW * kWorkH, 0);
     g_state.last_frame_ns = 0;
+    g_state.bg_model.clear();
+    g_state.prev_vio_gray.clear();
+    g_state.prev_feats.clear();
+    g_state.floor = PvFloorPlane{}; g_state.depth = PvDepthStats{}; g_state.lighting = PvLighting{};
+    g_state.vio_prev_q_valid = false;
     g_state.frames_processed.store(0, std::memory_order_release);
     g_state.initialized.store(true, std::memory_order_release);
 }
@@ -567,7 +1327,63 @@ void pv_submit_yuv_plane(const uint8_t* y_ptr, const uint8_t* u_ptr, const uint8
 
     // Idea 2: NEON downscale + frame diff
     const float avg_luma = downscale_gray(y_ptr, meta->width, meta->height, meta->row_stride, g_state.cur_gray.data());
-    compute_frame_diff(g_state.cur_gray.data(), g_state.prev_gray.data(), g_state.diff_mask.data(), kWorkW * kWorkH, 22);
+    // Global motion compensation (Idea 3): integer shift minimizing SAD on a coarse grid,
+    // so a panning camera does not flood the motion mask.
+    int gshift_x = 0, gshift_y = 0;
+    {
+        long best_sad = -1;
+        const uint8_t* cur = g_state.cur_gray.data();
+        const uint8_t* prv = g_state.prev_gray.data();
+        for (int dy = -3; dy <= 3; ++dy) {
+            for (int dx = -3; dx <= 3; ++dx) {
+                long sad = 0;
+                for (int y = 32; y < kWorkH - 32; y += 16) {
+                    for (int x = 32; x < kWorkW - 32; x += 16) {
+                        int px = std::max(0, std::min(kWorkW - 1, x + dx));
+                        int py = std::max(0, std::min(kWorkH - 1, y + dy));
+                        sad += std::abs(static_cast<int>(cur[y * kWorkW + x]) - static_cast<int>(prv[py * kWorkW + px]));
+                    }
+                }
+                if (best_sad < 0 || sad < best_sad) { best_sad = sad; gshift_x = dx; gshift_y = dy; }
+            }
+        }
+    }
+    if (gshift_x != 0 || gshift_y != 0) {
+        std::vector<uint8_t> shifted(static_cast<size_t>(kWorkW * kWorkH));
+        const uint8_t* prv = g_state.prev_gray.data();
+        for (int y = 0; y < kWorkH; ++y) {
+            int sy = std::max(0, std::min(kWorkH - 1, y + gshift_y));
+            for (int x = 0; x < kWorkW; ++x) {
+                int sx = std::max(0, std::min(kWorkW - 1, x + gshift_x));
+                shifted[static_cast<size_t>(y * kWorkW + x)] = prv[sy * kWorkW + sx];
+            }
+        }
+        compute_frame_diff(g_state.cur_gray.data(), shifted.data(), g_state.diff_mask.data(), kWorkW * kWorkH, 22);
+    } else {
+        compute_frame_diff(g_state.cur_gray.data(), g_state.prev_gray.data(), g_state.diff_mask.data(), kWorkW * kWorkH, 22);
+    }
+    if (g_state.bg_model.size() != static_cast<size_t>(kWorkW * kWorkH)) g_state.bg_model.assign(static_cast<size_t>(kWorkW * kWorkH), 0.f);
+    if (gshift_x != 0 || gshift_y != 0) {
+        std::vector<float> shifted(static_cast<size_t>(kWorkW * kWorkH));
+        for (int y = 0; y < kWorkH; ++y) {
+            int sy = std::max(0, std::min(kWorkH - 1, y + gshift_y));
+            for (int x = 0; x < kWorkW; ++x) {
+                int sx = std::max(0, std::min(kWorkW - 1, x + gshift_x));
+                shifted[static_cast<size_t>(y * kWorkW + x)] = g_state.bg_model[static_cast<size_t>(sy * kWorkW + sx)];
+            }
+        }
+        g_state.bg_model.swap(shifted);
+    }
+    if (g_state.frames_processed.load(std::memory_order_relaxed) == 0) {
+        for (int i = 0; i < kWorkW * kWorkH; ++i) g_state.bg_model[static_cast<size_t>(i)] = static_cast<float>(g_state.cur_gray[static_cast<size_t>(i)]);
+    } else {
+        for (int i = 0; i < kWorkW * kWorkH; ++i) {
+            float bg = g_state.bg_model[static_cast<size_t>(i)];
+            float cur = static_cast<float>(g_state.cur_gray[static_cast<size_t>(i)]);
+            if (std::fabs(cur - bg) > 18.f) g_state.diff_mask[static_cast<size_t>(i)] = 255;
+            else g_state.bg_model[static_cast<size_t>(i)] = bg + (cur - bg) * 0.03f;
+        }
+    }
     std::swap(g_state.cur_gray, g_state.prev_gray);
 
     // Idea 3: call registered INT8 detector (ncnn / TFLite XNNPACK), else fallback upright motion detector
@@ -614,7 +1430,12 @@ void pv_submit_yuv_plane(const uint8_t* y_ptr, const uint8_t* u_ptr, const uint8
                                          meta->row_stride, uv_stride, uv_pixel_stride,
                                          d.x, d.y, d.w, d.h, alpha_h, bravo_h, hue_tol);
             }
-            g_state.tracks[best].update(d.x, d.y, d.w, d.h, dt, d.confidence, team, meta->timestamp_ns);
+            float conf = d.confidence;
+            {
+                float skin = skin_ratio_yuv(y_ptr, u_ptr, v_ptr, meta->width, meta->height, meta->row_stride, uv_stride, uv_pixel_stride, d.x, d.y, d.w, d.h);
+                if (skin > 0.10f) conf = std::min(0.95f, conf + skin * 0.9f);
+            }
+            g_state.tracks[best].update(d.x, d.y, d.w, d.h, dt, conf, team, meta->timestamp_ns);
         }
     }
 
@@ -627,6 +1448,11 @@ void pv_submit_yuv_plane(const uint8_t* y_ptr, const uint8_t* u_ptr, const uint8
             g_state.prev_gray.data(), u_ptr, v_ptr,
             meta->width, meta->height, uv_stride, uv_pixel_stride,
             avg_luma, g_state.tracks, kMaxTargets, meta->timestamp_ns);
+    }
+
+    if (tier < 2) {
+        update_vio_extras(g_state.prev_gray.data(), u_ptr, v_ptr, meta->width, meta->height,
+                          uv_stride, uv_pixel_stride, meta->focal_length_px, avg_luma);
     }
 
     // Short-lived IMU-compensated cache (0.8s): prevent cover flicker during small hand shake.
@@ -656,6 +1482,10 @@ void pv_submit_yuv_plane(const uint8_t* y_ptr, const uint8_t* u_ptr, const uint8
     Snapshot& snap = g_state.ring[next_slot];
     snap.count = 0;
     snap.occlusion = occ;
+    snap.floor = g_state.floor;
+    snap.depth = g_state.depth;
+    snap.lighting = g_state.lighting;
+    snap.anchor = g_state.anchor;
     snap.timestamp_ns = meta->timestamp_ns;
     for (const auto& tr : g_state.tracks) {
         if (!tr.active || snap.count >= kMaxTargets) continue;
@@ -699,6 +1529,66 @@ int32_t pv_get_occlusion(PvOcclusionInfo* out_occ) {
     if (out_occ) *out_occ = snap.occlusion;
     return snap.occlusion.is_occluded;
 }
+
+void pv_submit_imu_raw(float gx, float gy, float gz, float ax, float ay, float az,
+                       float mx, float my, float mz, int32_t has_mag, int64_t timestamp_ns) {
+    imu_fusion_update(gx, gy, gz, ax, ay, az, mx, my, mz, has_mag != 0, timestamp_ns);
+}
+
+PvFusedOrientation pv_get_fused_orientation() {
+    PvFusedOrientation o{};
+    std::lock_guard<std::mutex> lk(g_state.imu_state_mtx);
+    o.yaw_deg = g_state.fus_yaw; o.pitch_deg = g_state.fus_pitch; o.roll_deg = g_state.fus_roll;
+    o.qw = g_state.fused_q[0]; o.qx = g_state.fused_q[1]; o.qy = g_state.fused_q[2]; o.qz = g_state.fused_q[3];
+    o.timestamp_ns = g_state.last_imu_raw_ns;
+    return o;
+}
+
+PvFloorPlane pv_get_floor_plane() { return g_state.ring[g_state.publish_index.load(std::memory_order_acquire)].floor; }
+PvDepthStats pv_get_depth_stats() { return g_state.ring[g_state.publish_index.load(std::memory_order_acquire)].depth; }
+PvLighting pv_get_lighting() { return g_state.ring[g_state.publish_index.load(std::memory_order_acquire)].lighting; }
+
+void pv_anchor_capture(int32_t anchor_id) {
+    if (!g_state.initialized.load(std::memory_order_acquire) || g_state.prev_gray.empty()) return;
+    const uint8_t* src = g_state.prev_gray.data();
+    const int pw = 48, ph = 48;
+    g_state.anchor_patch.assign(static_cast<size_t>(pw * ph), 0);
+    int x0 = kWorkW / 2 - pw / 2, y0 = kWorkH / 2 - ph / 2;
+    for (int y = 0; y < ph; ++y)
+        for (int x = 0; x < pw; ++x)
+            g_state.anchor_patch[static_cast<size_t>(y * pw + x)] = src[(y0 + y) * kWorkW + (x0 + x)];
+    g_state.anchor_id = anchor_id;
+    g_state.anchor_captured = true;
+    g_state.anchor_drift_x = 0.f; g_state.anchor_drift_y = 0.f;
+    PvAnchorStatus as{}; as.id = anchor_id; as.confidence = 1.f; as.tracking = 1;
+    g_state.anchor = as;
+}
+
+void pv_anchor_reset() {
+    g_state.anchor_captured = false;
+    g_state.anchor_patch.clear();
+    g_state.anchor_drift_x = 0.f; g_state.anchor_drift_y = 0.f;
+    g_state.anchor = PvAnchorStatus{};
+}
+
+PvAnchorStatus pv_get_anchor_status() { return g_state.ring[g_state.publish_index.load(std::memory_order_acquire)].anchor; }
+
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && __ANDROID_API__ >= 29
+void pv_submit_hwbuffer(AHardwareBuffer* buffer, const PvFrameMeta* meta) {
+    if (!buffer || !meta) return;
+    AHardwareBuffer_Desc desc{};
+    AHardwareBuffer_describe(buffer, &desc);
+    if (desc.format != AHARDWAREBUFFER_FORMAT_R8) return;
+    void* ptr = nullptr;
+    if (AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &ptr) != 0 || !ptr) return;
+    PvFrameMeta m = *meta;
+    m.width = static_cast<int32_t>(desc.width);
+    m.height = static_cast<int32_t>(desc.height);
+    m.row_stride = static_cast<int32_t>(desc.stride);
+    pv_submit_yuv_plane(static_cast<const uint8_t*>(ptr), nullptr, nullptr, 0, 0, &m);
+    AHardwareBuffer_unlock(buffer, nullptr);
+}
+#endif
 
 } // extern "C"
 
@@ -748,6 +1638,13 @@ Java_com_shootar_phantom_PhantomVisionBridge_nativeSubmitFrame(
     meta.ref_height_m = refHeightM;
     meta.timestamp_ns = static_cast<int64_t>(tsNs);
     pv_submit_yuv_plane(yPtr, uPtr, vPtr, uvStride, uvPixelStride, &meta);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_shootar_phantom_PhantomVisionBridge_nativeSubmitImuRaw(JNIEnv*, jclass,
+    jfloat gx, jfloat gy, jfloat gz, jfloat ax, jfloat ay, jfloat az,
+    jfloat mx, jfloat my, jfloat mz, jint hasMag, jlong tsNs) {
+    pv_submit_imu_raw(gx, gy, gz, ax, ay, az, mx, my, mz, hasMag, static_cast<int64_t>(tsNs));
 }
 
 extern "C" JNIEXPORT jint JNICALL

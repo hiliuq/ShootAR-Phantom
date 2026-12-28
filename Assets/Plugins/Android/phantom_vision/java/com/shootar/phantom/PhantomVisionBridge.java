@@ -7,8 +7,16 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Size;
+import android.view.Surface;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Build;
@@ -37,6 +45,8 @@ public final class PhantomVisionBridge implements SensorEventListener {
     public static native void nativeSetThermalTier(int tier, int lowMem);
     public static native void nativeSetTeamColors(float alphaHueDeg, float bravoHueDeg, float tolDeg);
     public static native void nativeSubmitImu(float yawDeltaDeg, float pitchDeltaDeg, long timestampNs);
+    public static native void nativeSubmitImuRaw(float gx, float gy, float gz, float ax, float ay, float az,
+                                                  float mx, float my, float mz, int hasMag, long timestampNs);
     public static native void nativeSubmitFrame(
         ByteBuffer yBuf, ByteBuffer uBuf, ByteBuffer vBuf,
         int width, int height, int yStride, int uvStride, int uvPixelStride,
@@ -47,6 +57,17 @@ public final class PhantomVisionBridge implements SensorEventListener {
     private final Activity activity;
     private SensorManager sensorManager;
     private Sensor gyroSensor;
+    private Sensor accelSensor;
+    private Sensor magSensor;
+    private final float[] lastAccel = new float[]{0f, 0f, 9.81f};
+    private final float[] lastMag = new float[]{0f, 0f, 0f};
+    private boolean hasMagSample = false;
+    // Camera2 session (Idea 1)
+    private HandlerThread camThread;
+    private CameraDevice cameraDevice;
+    private CameraCaptureSession captureSession;
+    private ImageReader imageReader;
+    private int frameRotationDeg = 0;
     private long lastGyroNs = 0L;
     private float focalPx = 500f;
     private float refHeightM = 1.72f;
@@ -74,10 +95,86 @@ public final class PhantomVisionBridge implements SensorEventListener {
             if (gyroSensor != null) {
                 sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME);
             }
+            accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (accelSensor != null) {
+                sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+            magSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+            if (magSensor != null) {
+                sensorManager.registerListener(this, magSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
         }
     }
 
+    /** Idea 1: full Camera2 pipeline — back camera -> ImageReader YUV_420_888 -> native (gralloc-backed direct buffers, zero-copy into the .so). */
+    public void startCamera() {
+        startCamera(640, 480);
+    }
+
+    public void startCamera(final int width, final int height) {
+        if (!sNativeLoaded || activity == null) return;
+        try {
+            CameraManager cm = (CameraManager) activity.getSystemService(Context.CAMERA_SERVICE);
+            if (cm == null) return;
+            String backId = null;
+            for (String id : cm.getCameraIdList()) {
+                CameraCharacteristics cc = cm.getCameraCharacteristics(id);
+                Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) { backId = id; break; }
+            }
+            if (backId == null) return;
+            if (camThread == null) {
+                camThread = new HandlerThread("phantom-vision-cam");
+                camThread.start();
+            }
+            final Handler handler = new Handler(camThread.getLooper());
+            imageReader = ImageReader.newInstance(width, height, android.graphics.ImageFormat.YUV_420_888, 3);
+            imageReader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+                @Override public void onImageAvailable(ImageReader reader) {
+                    onImageAvailable(reader, frameRotationDeg);
+                }
+            }, handler);
+            cm.openCamera(backId, new CameraDevice.StateCallback() {
+                @Override public void onOpened(final CameraDevice device) {
+                    cameraDevice = device;
+                    try {
+                        CaptureRequest.Builder builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                        builder.addTarget(imageReader.getSurface());
+                        builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+                        final CaptureRequest request = builder.build();
+                        device.createCaptureSession(java.util.Collections.singletonList(imageReader.getSurface()),
+                                new CameraCaptureSession.StateCallback() {
+                                    @Override public void onConfigured(CameraCaptureSession session) {
+                                        captureSession = session;
+                                        try {
+                                            session.setRepeatingRequest(request, null, handler);
+                                        } catch (CameraAccessException ignored) { }
+                                    }
+                                    @Override public void onConfigureFailed(CameraCaptureSession session) { }
+                                }, handler);
+                    } catch (CameraAccessException ignored) { }
+                }
+                @Override public void onDisconnected(CameraDevice device) { device.close(); }
+                @Override public void onError(CameraDevice device, int error) { device.close(); }
+            }, handler);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void stopCamera() {
+        try {
+            if (captureSession != null) { captureSession.close(); captureSession = null; }
+            if (cameraDevice != null) { cameraDevice.close(); cameraDevice = null; }
+            if (imageReader != null) { imageReader.close(); imageReader = null; }
+            if (camThread != null) { camThread.quitSafely(); camThread = null; }
+        } catch (Exception ignored) { }
+    }
+
+    /** Device rotation in degrees (0/90/180/270) for native frame metadata. */
+    public void setFrameRotationDeg(int deg) { frameRotationDeg = deg; }
+
     public void stop() {
+        stopCamera();
         if (sensorManager != null) {
             sensorManager.unregisterListener(this);
             sensorManager = null;
@@ -159,7 +256,22 @@ public final class PhantomVisionBridge implements SensorEventListener {
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (!sNativeLoaded || event == null || event.sensor.getType() != Sensor.TYPE_GYROSCOPE) return;
+        if (!sNativeLoaded || event == null) return;
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_ACCELEROMETER) {
+            System.arraycopy(event.values, 0, lastAccel, 0, 3);
+            return;
+        }
+        if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+            System.arraycopy(event.values, 0, lastMag, 0, 3);
+            hasMagSample = true;
+            return;
+        }
+        if (type != Sensor.TYPE_GYROSCOPE) return;
+        // Idea 7: raw gyro+accel+mag fusion stream (Mahony-style in native code).
+        nativeSubmitImuRaw(event.values[0], event.values[1], event.values[2],
+                lastAccel[0], lastAccel[1], lastAccel[2],
+                lastMag[0], lastMag[1], lastMag[2], hasMagSample ? 1 : 0, event.timestamp);
         if (lastGyroNs > 0L) {
             float dt = (event.timestamp - lastGyroNs) * 1e-9f;
             if (dt > 0f && dt < 0.25f) {

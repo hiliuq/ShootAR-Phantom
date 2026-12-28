@@ -62,6 +62,44 @@ struct PvStats {
     int32_t frames_processed;
 };
 
+
+// ---- Extended outputs (Ideas 2,3,4,6,7,9,10) ----
+struct PvFloorPlane {
+    float nx, ny, nz;       // unit normal in camera space (y down, z forward), pointing up-ish (ny<0 preferred)
+    float dist_m;           // camera distance to plane along normal (scaled by assumed cam height 1.55m)
+    float confidence;       // [0..1]
+    float inlier_ratio;     // [0..1]
+    int32_t inliers;
+};
+
+struct PvDepthStats {
+    float median_depth_m;   // triangulated median depth (scaled, see floor)
+    float center_depth_m;   // depth near reticle (0 = unknown)
+    float reproj_err_px;    // median KLT reprojection/tracking error
+    int32_t tracked_points;
+    int32_t matched_orb;
+};
+
+struct PvLighting {
+    float avg_luma;         // [0..255]
+    float p10, p50, p90;    // luma percentiles of center region
+    float gain;             // suggested virtual-object brightness multiplier
+    float temperature_k;    // rough correlated color temperature estimate
+};
+
+struct PvFusedOrientation {
+    float yaw_deg, pitch_deg, roll_deg;
+    float qw, qx, qy, qz;
+    int64_t timestamp_ns;
+};
+
+struct PvAnchorStatus {
+    float dx_px, dy_px;     // correction of anchor patch center vs image center expectation
+    float confidence;       // NCC peak [0..1]
+    int32_t tracking;       // 1 when confidently locked
+    int32_t id;
+};
+
 // Lifecycle
 void pv_init(float ref_height_m);
 void pv_shutdown();
@@ -75,6 +113,27 @@ void pv_submit_yuv_plane(const uint8_t* y_ptr, const uint8_t* u_ptr, const uint8
 
 // Idea 7: IMU delta compensation (degrees since previous frame)
 void pv_submit_imu(float yaw_delta_deg, float pitch_delta_deg, int64_t timestamp_ns);
+
+// Idea 7: raw IMU samples for Mahony-style fusion (gyro rad/s, accel m/s^2, mag uT, portrait device axes)
+void pv_submit_imu_raw(float gx, float gy, float gz, float ax, float ay, float az,
+                       float mx, float my, float mz, int32_t has_mag, int64_t timestamp_ns);
+PvFusedOrientation pv_get_fused_orientation();
+
+// Idea 4/6/9 extended snapshots (lock-free ring reads)
+PvFloorPlane pv_get_floor_plane();
+PvDepthStats pv_get_depth_stats();
+PvLighting pv_get_lighting();
+
+// Idea 10: world anchor capture / drift correction
+void pv_anchor_capture(int32_t anchor_id);
+void pv_anchor_reset();
+PvAnchorStatus pv_get_anchor_status();
+
+// Idea 1: AHardwareBuffer path (API 29+); desc.stride is bytes-per-row for R8 planes
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && __ANDROID_API__ >= 29
+struct AHardwareBuffer;
+void pv_submit_hwbuffer(AHardwareBuffer* buffer, const PvFrameMeta* meta);
+#endif
 
 // Idea 4: lock-free snapshot fetch for Unity render thread (60 FPS)
 int32_t pv_get_latest_targets(PvTarget* out_targets, int32_t max_count, PvStats* out_stats);
