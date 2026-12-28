@@ -355,7 +355,7 @@ namespace ShootAR.Phantom
 
 			// Dedicated models: red first-aid case (medkit) and loose stun grenade (flash).
 			if (kind == "medkit") {
-				BuildMedkitVisual(root);
+				BuildMedkitVisual(root.transform);
 			}
 			else if (kind == "flash") {
 				var fg = GadgetSystem.BuildFlashbangVisual();
